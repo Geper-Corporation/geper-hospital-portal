@@ -3,6 +3,7 @@
 // (the order's state, its samples' QC status and its reports' states); nothing here
 // is stored, and the server checks every action again when the person takes it.
 import { esc, fmtDateTime } from "./util.js";
+import { STAGE_LABELS, RUN_ERROR_LABELS } from "./lab.js";
 import { page, notice, empty, badge } from "./ui.js";
 import { roleSet } from "./access.js";
 
@@ -35,7 +36,14 @@ export function currentSample(samples) {
 
 // stages({ consented, order, samples, reports }) -> [{ key, label, status, at }]
 // status: "done" | "current" | "failed" | "cancelled" | "upcoming"
-export function stages({ consented = false, order = null, samples = [], reports = [] } = {}) {
+// The newest pipeline run of a sample (Start analysis), or null.
+export function currentRun(runs) {
+  const list = (Array.isArray(runs) ? runs : []).slice();
+  list.sort((a, b) => String(b.requested_at || "").localeCompare(String(a.requested_at || "")));
+  return list[0] || null;
+}
+
+export function stages({ consented = false, order = null, samples = [], reports = [], runs } = {}) {
   const sample = currentSample(samples);
   const report = currentReport(reports);
   const rank = report ? (REPORT_RANK[report.state] ?? 0) : -1;
@@ -55,6 +63,7 @@ export function stages({ consented = false, order = null, samples = [], reports 
     sample: sample && sample.received_at,
     qc: sample && sample.qc_recorded_at,
     analysis: report && report.created_at,
+    interpretation: report && report.interpreted_at,
     approval: report && report.approved_at,
     released: report && report.released_at,
   };
@@ -71,12 +80,18 @@ export function stages({ consented = false, order = null, samples = [], reports 
       else if (s.key === "qc" && qcFailed) status = "failed";
       else status = "current";
     }
-    return { ...s, status, at: done[s.key] ? at[s.key] || null : null };
+    const out = { ...s, status, at: done[s.key] ? at[s.key] || null : null };
+    if (s.key === "analysis" && status === "current") {
+      const run = currentRun(runs);
+      if (run && run.status === "running") out.progress = typeof run.progress_pct === "number" ? run.progress_pct : 0;
+      if (run && (run.status === "failed" || run.status === "cancelled")) out.status = "failed";
+    }
+    return out;
   });
 }
 
 // Who acts next, and what they do. `role` is the role that can take the step.
-export function nextStep({ consented = false, order = null, samples = [], reports = [] } = {}) {
+export function nextStep({ consented = false, order = null, samples = [], reports = [], runs } = {}) {
   const sample = currentSample(samples);
   const report = currentReport(reports);
   if (!order) {
@@ -89,7 +104,7 @@ export function nextStep({ consented = false, order = null, samples = [], report
   if (!sample) return { role: "lab_technician", who: "Lab technician", text: "Receive the sample", stage: "sample" };
   if (sample.qc_status === "failed") return { role: "lab_technician", who: "Lab technician", text: "QC failed: a new sample is needed", stage: "qc", alert: true };
   if (sample.qc_status !== "passed") return { role: "lab_technician", who: "Lab technician", text: "Record the quality check", stage: "qc" };
-  if (!report) return { role: "system", who: "Sequencing pipeline", text: "Sequencing and analysis are running", stage: "analysis", automatic: true };
+  if (!report) return analysisStep(runs);
   const s = report.state;
   if (s === "draft") return { role: "interpreter", who: "Interpreter", text: "Review the result and submit it", stage: "interpretation" };
   if (s === "returned") return { role: "interpreter", who: "Interpreter", text: "Returned by the Approver: revise and resubmit", stage: "interpretation", alert: true };
@@ -97,6 +112,22 @@ export function nextStep({ consented = false, order = null, samples = [], report
   if (s === "approved") return { role: "approver", who: "Approver", text: "Finalise the report and release it", stage: "released" };
   if (s === "released") return { role: null, who: "Done", text: "Report released to the care team and patient", stage: "released", terminal: true, finished: true };
   return { role: null, who: "", text: "Unknown state", stage: "" };
+}
+
+// The Analysis step. `runs` is undefined when the person cannot read pipeline runs: then the step is shown as automatic.
+function analysisStep(runs) {
+  if (runs === undefined) return { role: "system", who: "Sequencing pipeline", text: "Sequencing and analysis are running", stage: "analysis", automatic: true };
+  const run = currentRun(runs);
+  if (!run) return { role: "lab_technician", who: "Lab technician", text: "Start analysis once the sequencing files arrive", stage: "analysis" };
+  if (run.status === "queued") return { role: "system", who: "Sequencing pipeline", text: "Analysis is waiting to start", stage: "analysis", automatic: true };
+  if (run.status === "running") {
+    const pct = Math.round(typeof run.progress_pct === "number" ? run.progress_pct : 0);
+    const what = run.stage ? STAGE_LABELS[run.stage] || run.stage.replace(/_/g, " ") : "Starting";
+    return { role: "system", who: "Sequencing pipeline", text: `Pipeline running: ${what}, ${pct}%`, stage: "analysis", automatic: true };
+  }
+  if (run.status === "completed") return { role: "system", who: "Interpretation service", text: "Variants found; the draft report is being prepared", stage: "analysis", automatic: true };
+  const why = RUN_ERROR_LABELS[run.last_error_code] || "The analysis did not finish.";
+  return { role: "lab_technician", who: "Lab technician", text: `Analysis stopped: ${why}`, stage: "analysis", alert: true };
 }
 
 export function isMine(me, step) {
@@ -119,6 +150,8 @@ export function journeyRows(data = {}) {
       samples: samplesBy.get(order.order_id) || [],
       reports: (data.reportsByOrder || {})[order.order_id] || [],
     };
+    const sample = currentSample(input.samples);
+    if (data.runsBySample && sample) input.runs = data.runsBySample[sample.sample_id];
     rows.push(row(patients.get(order.patient_id), order.patient_id, input));
   }
   for (const [id, p] of patients) {
@@ -159,7 +192,8 @@ export function stepperHtml(st, { compact = false } = {}) {
   const items = st.map((s, i) => {
     const mark = s.status === "done" ? "✓" : s.status === "failed" || s.status === "cancelled" ? "!" : String(i + 1);
     const when = !compact && s.at ? `<span class="jstep-at">${esc(fmtDateTime(s.at))}</span>` : "";
-    return `<li class="jstep jstep-${esc(s.status)}"${s.status === "current" ? ' aria-current="step"' : ""}><span class="jstep-dot" aria-hidden="true">${esc(mark)}</span><span class="jstep-label">${esc(s.label)}<span class="visually-hidden">: ${esc(STATUS_WORDS[s.status] || s.status)}</span></span>${when}</li>`;
+    const bar = typeof s.progress === "number" ? `<progress class="jstep-progress" max="100" value="${esc(Math.round(s.progress))}" aria-label="Pipeline progress">${esc(Math.round(s.progress))}%</progress>` : "";
+    return `<li class="jstep jstep-${esc(s.status)}"${s.status === "current" ? ' aria-current="step"' : ""}><span class="jstep-dot" aria-hidden="true">${esc(mark)}</span><span class="jstep-label">${esc(s.label)}<span class="visually-hidden">: ${esc(STATUS_WORDS[s.status] || s.status)}</span></span>${when}${bar}</li>`;
   }).join("");
   return `<ol class="jsteps${compact ? " jsteps-compact" : ""}">${items}</ol>`;
 }
@@ -259,6 +293,7 @@ export function actionFor(me, r) {
   else if (s === "ordered") { href = `#/orders/${encodeURIComponent(r.order.order_id)}`; text = "Open the order"; }
   else if (s === "sample") { href = `#/lab/receive/${encodeURIComponent(r.order.order_id)}`; text = "Receive the sample"; }
   else if (s === "qc" && r.sample) { href = `#/lab/samples/${encodeURIComponent(r.sample.sample_id)}`; text = "Record QC"; }
+  else if (s === "analysis" && r.sample) { href = `#/lab/samples/${encodeURIComponent(r.sample.sample_id)}`; text = r.step.alert ? "Open the sample" : "Start analysis"; }
   else if (s === "interpretation" && r.report) { href = `#/reports/${encodeURIComponent(r.report.report_id)}/review`; text = "Review the result"; }
   else if (s === "approval" && r.report) { href = `#/reports/${encodeURIComponent(r.report.report_id)}/signoff`; text = "Review and approve"; }
   else if (s === "released" && r.report) { href = `#/reports/${encodeURIComponent(r.report.report_id)}/final`; text = "Finalise and release"; }
@@ -289,8 +324,19 @@ export async function load(api, me, { soft, can, qs }) {
     if (c && (c.items || []).some((x) => x.status === "active")) consentedPatients.push(p.patient_id);
   }));
   for (const o of orderItems) if (o.consent_id) consentedPatients.push(o.patient_id);
+  // Pipeline runs, only for samples waiting at the Analysis step (QC passed, no report yet).
+  const sampleItems = (ok(samples) || {}).items || [];
+  let runsBySample;
+  if (can(me, "pipeline.read")) {
+    runsBySample = {};
+    const waiting = sampleItems.filter((x) => x.qc_status === "passed" && !(reportsByOrder[x.order_id] || []).length);
+    await Promise.all(waiting.map(async (x) => {
+      const r = await soft(api.get(`/lab/samples/${encodeURIComponent(x.sample_id)}/pipeline-runs`));
+      runsBySample[x.sample_id] = Array.isArray(r) ? r : [];
+    }));
+  }
   const error = orders && orders.error ? orders.error : "";
-  return { rows: journeyRows({ patients: patientItems, orders: orderItems, samples: (ok(samples) || {}).items || [], reportsByOrder, consentedPatients }), error };
+  return { rows: journeyRows({ patients: patientItems, orders: orderItems, samples: sampleItems, reportsByOrder, consentedPatients, runsBySample }), error };
 }
 
 export function register(ctx) {

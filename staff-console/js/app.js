@@ -186,12 +186,16 @@ const screens = {
     if (parts[1] === "receive") return mount(lab.receiveHtml(parts[2]));
     if (parts[1] === "samples" && parts[2]) {
       const id = encodeURIComponent(parts[2]);
-      const [sample, corrections, analyses] = await Promise.all([
+      const pipeline = can(state.me, "pipeline.read");
+      const [sample, corrections, analyses, sets, runs] = await Promise.all([
         api.get(`/lab/samples/${id}`),
         api.get(`/lab/samples/${id}/qc-corrections`).catch(() => []),
         can(state.me, "analysis.read") ? soft(api.get(`/lab/samples/${id}/analysis-requests`)) : undefined,
+        pipeline ? soft(api.get(`/lab/samples/${id}/fastq-sets`)) : undefined,
+        pipeline ? soft(api.get(`/lab/samples/${id}/pipeline-runs`)) : undefined,
       ]);
-      return mount(lab.sampleHtml(state.me, { sample, corrections, analyses }, { editing: query.decide ? `decide:${query.decide}` : "" }));
+      const sequencing = pipeline ? { sets, runs } : undefined;
+      return mount(lab.sampleHtml(state.me, { sample, corrections, analyses, sequencing }, { editing: query.decide ? `decide:${query.decide}` : "" }));
     }
     const data = await api.get("/lab/samples" + qs({ qc_status: query.qc_status, limit: 50, offset: query.offset }));
     mount(lab.labHtml(state.me, data, query));
@@ -455,6 +459,13 @@ const handlers = {
     flash("Decision recorded.");
     go(`#/lab/samples/${encodeURIComponent(d.sample)}`);
   },
+  async "pipeline-start"(v, d) {
+    // One key per click: a retried press with the same key can't start a second run.
+    const key = globalThis.crypto && globalThis.crypto.randomUUID ? globalThis.crypto.randomUUID() : String(Date.now());
+    await api.post(`/lab/samples/${encodeURIComponent(d.id)}/pipeline-runs`, { assembly: v.assembly || "GRCh38" }, { headers: { "Idempotency-Key": key } });
+    flash("Analysis started. The pipeline picks it up within a minute.");
+    go(`#/lab/samples/${encodeURIComponent(d.id)}`);
+  },
   async "analysis-request"(v, d) {
     need(v, ["vcf_path", "assembly", "sample_ref"]);
     // One key per click: a retried request with the same key can't make a second analysis.
@@ -522,6 +533,15 @@ const actions = {
     state.me = null; state.identity = null; state.doc = null;
     renderNav();
     go("#/signin");
+  },
+  async "copy-text"(d) {
+    const el = document.getElementById(d.target);
+    try {
+      await navigator.clipboard.writeText(el ? el.textContent : "");
+      if (el && !el.parentElement.querySelector(".copied")) el.parentElement.insertAdjacentHTML("beforeend", ` <span class="hint copied" role="status">Copied.</span>`);
+    } catch {
+      throw new ApiError(0, "copy_failed", "Couldn't copy. Select the text and copy it yourself.");
+    }
   },
   "restart-signin"() { state.pending = null; go("#/signin"); },
   async "mark-corrected-read"(d) { await api.post(`/clinic/corrected-reports/${encodeURIComponent(d.id)}/read`); render(); },

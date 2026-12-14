@@ -416,3 +416,11 @@ body { min-width: 1024px; }
 .jdemo { margin-top: .75rem; padding: .75rem .9rem; border: 1px dashed var(--warn-line); border-radius: var(--radius); background: var(--warn-bg); }
 .jdemo-note { margin: 0 0 .5rem; color: var(--warn); font-size: .85rem; }
 .jlinks { margin-top: 1.5rem; color: var(--ink-muted); }
+
+/* Sequencing data: pipeline progress */
+.run-progress { display: inline-flex; align-items: center; gap: .5rem; }
+.run-progress progress { width: 8rem; height: .6rem; accent-color: var(--accent, #2563eb); }
+.jstep-progress { display: block; width: 100%; max-width: 7rem; height: .4rem; margin-top: .25rem; accent-color: var(--accent, #2563eb); }
+.jsteps-compact .jstep-progress { max-width: 3rem; }
+.by-hand { margin-top: 1rem; }
+.by-hand > summary { cursor: pointer; color: var(--muted, #555); }

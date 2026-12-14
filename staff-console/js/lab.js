@@ -39,8 +39,9 @@ export function receiveHtml(orderId, { error = "" } = {}) {
 }
 
 // The server decides QC-correction decisions; the UI only hides the buttons from the two people it would refuse.
-export function sampleHtml(me, { sample, corrections, analyses }, { error = "", editing = "" } = {}) {
+export function sampleHtml(me, { sample, corrections, analyses, sequencing }, { error = "", editing = "" } = {}) {
   const facts = dl([
+    ["Sample ID", `<code id="sample-id-full" class="wrap">${esc(sample.sample_id)}</code> <button type="button" class="btn btn-small" data-action="copy-text" data-target="sample-id-full">Copy</button>`],
     ["Order", idLink("orders", sample.order_id)],
     ["Type", esc(label(Object.fromEntries(SAMPLE_TYPES), sample.type))],
     ["Received", esc(fmtDateTime(sample.received_at))],
@@ -86,6 +87,7 @@ export function sampleHtml(me, { sample, corrections, analyses }, { error = "", 
       field("reason", "Reason", { type: "textarea", required: true }),
       { submit: "Record the decision", data: { id, sample: sample.sample_id } })));
   }
+  if (sequencing !== undefined) blocks.push(sequencingSection(me, sample, sequencing));
   if (analyses !== undefined) blocks.push(analysisSection(me, sample, analyses));
   return page(`Sample ${String(sample.sample_id).slice(0, 8)}`, notice(error, "danger") + facts + blocks.join(""));
 }
@@ -127,5 +129,96 @@ function analysisSection(me, sample, analyses) {
         field("sample_ref", "Sample name inside the VCF", { required: true, maxlength: 256 }),
         { submit: "Send for analysis", data: { id: sample.sample_id } })
     : can(me, "analysis.request") ? `<p class="hint">Analysis can be requested once QC has passed.</p>` : "";
-  return section("Analysis requests", `<p class="synthetic-banner" role="note">${esc(SYNTHETIC_BANNER)}</p>` + list + sendForm);
+  // The usual way in is Start analysis (Sequencing data, above); typing a VCF's path is for a VCF made elsewhere.
+  const byHand = canSend ? `<details class="by-hand"><summary>Send a VCF made elsewhere, by hand</summary>${sendForm}</details>` : sendForm;
+  return section("Analysis requests", `<p class="synthetic-banner" role="note">${esc(SYNTHETIC_BANNER)}</p>` + list + byHand);
+}
+
+// ─── Sequencing data: the FASTQ files the scanner found, and Start analysis (pipeline runs) ───────────────────────────────
+
+export const RUN_STATUS_LABELS = {
+  queued: "Waiting to start",
+  running: "Running",
+  completed: "Finished, sent for interpretation",
+  failed: "Failed",
+  cancelled: "Stopped",
+};
+
+export const STAGE_LABELS = {
+  fastq_validation: "Checking the files",
+  qc: "Read quality",
+  alignment: "Aligning to the reference",
+  variant_calling: "Calling variants",
+  genomic_extensions: "Extra genomic checks",
+  annotation: "Annotating",
+  reporting: "Writing the result",
+  completed: "Done",
+};
+
+export const RUN_ERROR_LABELS = {
+  consent_withdrawn: "The patient withdrew consent. The pipeline was stopped and nothing was sent on.",
+  order_cancelled: "The order was cancelled. The pipeline was stopped.",
+  attempts_exhausted: "The pipeline could not be reached after several tries.",
+  pipeline_reference_missing: "No reference genome is set up for this assembly. Ask your Administrator.",
+  pipeline_run_failed: "The pipeline run failed. The lab has an exception to look at.",
+  pipeline_no_vcf: "The pipeline finished without a result file.",
+  pipeline_run_lost: "The pipeline no longer knows this run.",
+  analysis_already_active: "An analysis request for this sample was already active.",
+};
+
+export function runStatus(r) {
+  const s = String(r.status || "");
+  const tone = s === "completed" ? "ok" : s === "failed" || s === "cancelled" ? "danger" : "neutral";
+  let out = badge(label(RUN_STATUS_LABELS, s), tone);
+  if (s === "running") {
+    const pct = typeof r.progress_pct === "number" ? Math.max(0, Math.min(100, r.progress_pct)) : 0;
+    out += ` <span class="run-progress"><progress max="100" value="${esc(pct)}" aria-label="Pipeline progress">${esc(pct)}%</progress> ` +
+      `<span class="hint">${esc(r.stage ? label(STAGE_LABELS, r.stage) : "Starting")}, ${esc(Math.round(pct))}%</span></span>`;
+  }
+  if (s === "queued" && r.last_error_code) out += ` <span class="hint">Trying again${r.next_attempt_at ? ` at ${esc(fmtDateTime(r.next_attempt_at))}` : ""}.</span>`;
+  if ((s === "failed" || s === "cancelled") && r.last_error_code) {
+    out += ` <span class="hint">${esc(RUN_ERROR_LABELS[r.last_error_code] || r.last_error_code.replace(/_/g, " "))}</span>`;
+  }
+  return out;
+}
+
+export function sequencingSection(me, sample, { sets, runs }) {
+  if (sets && sets.error) return section("Sequencing data", notice(sets.error, "danger"));
+  const fileRows = Array.isArray(sets) ? sets : [];
+  const runRows = Array.isArray(runs) ? runs : [];
+  const files = table(
+    [
+      { label: "Found", render: (f) => esc(fmtDateTime(f.detected_at)) },
+      { label: "Read 1", render: (f) => `<code class="wrap">${esc(f.r1_name)}</code>` },
+      { label: "Read 2", render: (f) => `<code class="wrap">${esc(f.r2_name)}</code>` },
+      { label: "State", render: (f) => badge(f.state === "rejected" ? "Rejected" : "Ready", f.state === "rejected" ? "danger" : "ok") },
+    ],
+    fileRows,
+    { emptyText: "No sequencing files found yet. They appear here once the sequencer has written them to the lab's folder." },
+  );
+  const runList = runRows.length
+    ? table(
+        [
+          { label: "Started", render: (r) => esc(fmtDateTime(r.requested_at)) },
+          { label: "Assembly", key: "assembly" },
+          { label: "Status", render: runStatus },
+          { label: "Finished", render: (r) => esc(r.finished_at ? fmtDateTime(r.finished_at) : "") },
+        ],
+        runRows,
+      )
+    : "";
+  const active = runRows.some((r) => r.status === "queued" || r.status === "running");
+  const usable = fileRows.some((f) => f.state !== "rejected");
+  let action = "";
+  if (can(me, "pipeline.start")) {
+    if (sample.qc_status !== "passed") action = `<p class="hint">Analysis can start once QC has passed.</p>`;
+    else if (!usable) action = `<p class="hint">Start analysis appears once the sequencing files are found.</p>`;
+    else if (active) action = `<p class="hint">Analysis is under way. This page shows its progress; refresh to update it.</p>`;
+    else {
+      action = form("pipeline-start",
+        field("assembly", "Reference genome", { options: [["GRCh38", "GRCh38"], ["GRCh37", "GRCh37"]], required: true }),
+        { submit: "Start analysis", data: { id: sample.sample_id } });
+    }
+  }
+  return section("Sequencing data", files + runList + action);
 }
