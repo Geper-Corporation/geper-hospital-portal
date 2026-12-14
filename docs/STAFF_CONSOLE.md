@@ -20,7 +20,8 @@ location = /staff { return 301 /staff/; }
 location /staff/ {
     alias /srv/geper/frontend/staff-console/;
     index index.html;
-    try_files $uri $uri/ =404;
+    # A reset link may point at /staff/reset-password; every unknown path gets the console, which routes on the fragment.
+    try_files $uri $uri/ /staff/index.html;
     add_header Cache-Control            "no-store"                                 always;
     add_header X-Content-Type-Options   "nosniff"                                  always;
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains"     always;
@@ -54,6 +55,15 @@ Also in this release:
   console does not work yet: the API needs an embedding for every chunk, which only GEPER's ingest tool makes today.
 * **Hospital monitors only.** Below 1024 pixels wide the console hides itself and asks for a hospital workstation. Before sign-in it
   asks `GET /auth/staff-network` and, outside the hospital's allowed networks, says so instead of showing the form.
+
+* **Accepting an invitation and finishing a password reset** (`#/activate`, before sign-in): the person opens the link with the
+  token in its fragment, or pastes the activation token their Administrator was shown, and chooses their own password. A new account
+  then adds the authenticator app and is signed in; a reset only sets the password. See "Accepting an invitation" below.
+* **Alerts** (`#/alerts`): each person's own alerts (new order, report ready for sign-off, failed analysis), with the unread count
+  beside Alerts in the sidebar. Opening one marks it read and goes to the order or report.
+* **GEPER support access and request files** (`#/support/...`): an Administrator gives GEPER support read-only or "read and make safe
+  fixes" access on one request for a few hours, sees the fixes support made, and ends the access. Where requests travel as signed
+  files, each request has a file to download and email, reply files are imported on the requests list, and link mode has Sync.
 
 The interpretation review, sign-off and approval parts are left as they were for the owner to rework.
 
@@ -191,6 +201,45 @@ too permissive to tell an MRN from ordinary words.
 
 GEPER's operators work the tickets in the platform console; see `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md`, section 13.
 
+**Support access** (on each open request, `can_grant_access`). `POST /admin/support/tickets/{id}/access {hours?, allow_actions}`
+gives GEPER support access for `hours` (1 to `support_access_max_hours`, default `support_access_default_hours` from the contact
+answer) to this hospital's settings, staff accounts and error log, never patient data. `allow_actions: true` also lets support
+unlock an account, reset a non-Administrator's sign-in (the person is emailed a link to choose their own password) and correct the
+postal address. `POST .../access/revoke` ends it. The ticket answer carries `support_access` and `support_actions`, which the
+console shows. The console asks the Administrator to confirm before it gives access.
+
+**Request files** (`tickets_mode` `offline` or `link`). Each request has `GET /admin/support/tickets/{id}/export`, a signed file to
+email to GEPER support; `POST /admin/support/import-reply {file}` takes GEPER's reply file (the console sends the file's text);
+`POST /admin/support/sync` (link mode only) sends the open requests over the approved link and imports the replies. With
+`tickets_mode` `off` the screen says to email GEPER support instead.
+
+## Accepting an invitation and finishing a password reset
+
+Unauthenticated routes, each throttled and answered with one `400 invalid_or_expired_invitation` for every bad token:
+
+| Step | Route | Body |
+|---|---|---|
+| Look at the token | `POST /auth/activate/inspect` | `{token}` -> hospital, email, purpose, roles, expiry |
+| New account: password | `POST /auth/activate/begin` | `{token, password, full_name?}` -> authenticator key, backup codes, ticket |
+| New account: first code | `POST /auth/activate/complete` | `{token, password, full_name?, ticket, totp_code}` -> 204 and the session |
+| Password reset | `POST /auth/password-reset/complete` | `{token, new_password}` -> 204; sign in afterwards |
+
+The token reaches the console in a link's fragment, `<console address>#token=<token>`, which no server log or Referer sees. The
+console reads it once, keeps it in memory only, and replaces the address with `#/activate` at once, so it is not left in the
+address bar or the history. The invitation screen offers this link beside the token. For the reset email GEPER support's safe fixes
+send, set GEPER's `CLINICAL_STAFF_SIGN_IN_RESET_URL` to this console's address, for example `https://<host>/staff/reset-password`
+(any path under `/staff/` gets the console). Without a link, the person pastes the token on "Have an activation token?" at sign-in.
+
+## Releases
+
+GEPER serves one pinned release of this console (`deployment/staff-portal/PORTAL_RELEASE` in GEPER, see GEPER's
+`docs/STAFF_PORTAL_DEPLOYMENT.md`). Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`: the tests, the API contract check,
+`scripts/build_release.py`, a check with GEPER's own `shared/staff_portal_release.py`, and a GitHub release with
+`geper-hospital-portal-vX.Y.Z.tar.gz`. The release notes print the `release = vX.Y.Z sha256:...` line for GEPER's pin.
+
+`node scripts/check-api-contract.mjs` checks every API path and method the console calls against GEPER master's
+`docs/api/clinical-openapi.json` (or a file named on the command line); CI runs it on every push and pull request.
+
 ## Asking an Administrator (staff requests)
 
 Staff below Administrator cannot contact GEPER support. They ask their own hospital's Administrators instead (migration 0050). Any
@@ -235,3 +284,4 @@ The staff routes sit under `/help`, not `/staff`, because the console itself is 
 ## Tests
 
 `node --test staff-console/tests/*.test.mjs` and `node --test soma/tests/*.test.mjs`, from the root of this repository.
+`node scripts/check-api-contract.mjs` and `python3 -I scripts/build_release.py v0.0.0-test` check the API contract and the release build.
