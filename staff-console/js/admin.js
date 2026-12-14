@@ -69,6 +69,9 @@ export const CODES = Object.freeze({
   network_range_exists: "That network range is already on the list.",
   network_range_lockout: "The first range you add must include the address you are using now. Otherwise this console would stop working for you as soon as it is saved. Add the range your computer is on first.",
   step_up_required: "Enter a fresh code from your authenticator app to confirm this change.",
+  invalid_computer_name: "Give the computer a name of 1 to 200 characters, for example Pathology desk 2.",
+  computer_already_registered: "This computer is already registered.",
+  computer_lockout: "You can't withdraw the computer you are using now. Withdraw it from another registered computer.",
   invalid_support_subject: "Give the request a subject of 1 to 200 characters.",
   invalid_support_description: "Describe the problem in 1 to 10,000 characters.",
   invalid_support_reply: "Write a reply before you send it.",
@@ -126,6 +129,7 @@ export const ADMIN_AREAS = Object.freeze([
   ["#/admin/staff", "Staff directory", "Find staff, see their roles and open their accounts."],
   ["#/admin/invitations", "Invitations", "Invite new staff and manage invitations that are waiting."],
   ["#/admin/network", "Hospital network", "Choose which networks the console can be used from."],
+  ["#/admin/computers", "Hospital computers", "Choose which hospital computers the console can be used on."],
   ["#/admin/patient-logins", "Patient portal logins", "Set up or manage a patient's portal login."],
   ["#/admin/tests", "Tests catalogue", "Add tests that can be ordered, or retire them."],
   ["#/admin/organisation", "Organisation", "The hospital's registered details."],
@@ -446,6 +450,55 @@ export function networkHtml(data) {
   return page("Hospital network", top + setup + mine + errorNotice(d) + list + add + backLink("#/admin", "Back to administration"));
 }
 
+// ---------- Hospital computers ----------
+
+export const COMPUTER_STATE_LABELS = Object.freeze({ registered: "Registered", waiting: "Waiting for its code", code_expired: "Code expired" });
+const COMPUTER_TONES = { registered: "ok", waiting: "warn", code_expired: "muted" };
+
+export function computersHtml(data) {
+  const d = data || {};
+  const rows = d.computers || [];
+  const top = notice("The staff console only works on the hospital computers listed here. Phones, tablets and personal laptops are refused, even on the hospital network.", "info");
+  const setup = !d.error && !d.set_up
+    ? notice("No computers are registered yet, so for now only Administrators can sign in. Register this computer first, then add the others.", "warn")
+    : "";
+  const thisOne = d.this_computer_id
+    ? notice("The computer you are using now is registered.", "ok")
+    : (d.set_up ? notice("The computer you are using now is not on this list.", "warn") : "");
+  const list = table([
+    { label: "Computer", render: (r) => esc(r.name) + (r.computer_id === d.this_computer_id ? ` ${badge("This computer", "neutral")}` : "") },
+    { label: "State", render: (r) => badge(labelFor(COMPUTER_STATE_LABELS, r.state), COMPUTER_TONES[r.state] || "neutral") + (r.state === "waiting" && r.code_expires_at ? ` <span class="hint">Code works until ${esc(fmtDateTime(r.code_expires_at))}</span>` : "") },
+    { label: "Registered", render: (r) => esc(r.registered_at ? fmtDateTime(r.registered_at) : "Not yet") },
+    { label: "Withdraw", render: (r) => `<form data-form="admin-computer-remove" data-id="${esc(r.computer_id)}" data-name="${esc(r.name)}" class="inline-form" novalidate>${codeField(`cr-code-${r.computer_id}`, { required: true })}<div class="form-actions"><button type="submit" class="btn btn-small btn-danger">Withdraw</button></div></form>` },
+  ], rows, { emptyText: "No computers yet." });
+  const here = d.this_computer_id ? "" : section("Register this computer",
+    `<p class="hint">Registers the computer you are using now, straight away.</p>` +
+    form("admin-computer-this",
+      field("name", "Name", { required: true, hint: "Where it is, for example Administrator's office." }) +
+      codeField("ct-code", { required: true }),
+      { submit: "Register this computer" }));
+  const add = section("Add another computer",
+    `<p class="hint">Makes a one-time registration code. Type it on that computer's sign-in page within 15 minutes.</p>` +
+    form("admin-computer-add",
+      field("name", "Name", { required: true, hint: "Where it is, for example Pathology desk 2." }) +
+      codeField("ca-code", { required: true }),
+      { submit: "Make registration code" }));
+  return page("Hospital computers", top + setup + thisOne + errorNotice(d) + list + here + add + backLink("#/admin", "Back to administration"));
+}
+
+export function computerCodeHtml(added) {
+  const a = added || {};
+  return secretOnceHtml({
+    title: "Registration code",
+    lede: `On ${a.name || "the new computer"}, open the staff console. On the sign-in page choose "Register this computer" and type this code.`,
+    secretLabel: "Registration code",
+    secret: a.code || "",
+    facts: [["Computer", a.name || ""], ["Code works until", a.code_expires_at ? fmtDateTime(a.code_expires_at) : ""]],
+    back: "#/admin/computers",
+    backText: "Back to hospital computers",
+  });
+}
+
 // ---------- GEPER support ----------
 
 function supportContactLine(contact) {
@@ -639,6 +692,7 @@ export function register(ctx) {
         return mount(activityHtml(data, query));
       }
       if (area === "network") return mount(networkHtml(await soft(api.get("/admin/network-ranges"))));
+      if (area === "computers") return mount(computersHtml(await soft(api.get("/admin/computers"))));
       return mount(page("Page not found", backLink("#/admin", "Back to administration")));
     },
 
@@ -761,6 +815,23 @@ export function register(ctx) {
       if (!ask(`Remove the range ${d.cidr}? Staff on that network will no longer be able to use the console.`)) return;
       await call(api.post(`/admin/network-ranges/${enc(d.id)}/remove`, { totp_code: cleanCode(v.totp_code) }));
       flash("Range removed."); render();
+    },
+
+    async "admin-computer-this"(v) {
+      need(v, ["name", "totp_code"]);
+      await call(api.post("/admin/computers/this", { name: v.name, totp_code: cleanCode(v.totp_code) }));
+      flash("This computer is registered."); render();
+    },
+    async "admin-computer-add"(v) {
+      need(v, ["name", "totp_code"]);
+      const added = await call(api.post("/admin/computers", { name: v.name, totp_code: cleanCode(v.totp_code) }));
+      mount(computerCodeHtml(added));
+    },
+    async "admin-computer-remove"(v, d) {
+      need(v, ["totp_code"]);
+      if (!ask(`Withdraw ${d.name}? Staff will no longer be able to use the console on it.`)) return;
+      await call(api.post(`/admin/computers/${enc(d.id)}/remove`, { totp_code: cleanCode(v.totp_code) }));
+      flash("Computer withdrawn."); render();
     },
 
     async "support-new"(v, d) {

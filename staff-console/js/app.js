@@ -97,6 +97,8 @@ async function loadMe() {
   } catch (e) {
     if (e instanceof ApiError && e.code === "password_change_required") return "password";
     if (e instanceof ApiError && e.status === 401) return "signin";
+    // A session used on a computer that isn't registered goes back to sign-in, which explains why.
+    if (e instanceof ApiError && e.status === 403 && signin.COMPUTER_CODES.includes(e.code)) { state.computerChecked = false; return "signin"; }
     throw e;
   }
 }
@@ -109,6 +111,10 @@ const screens = {
     // so say so plainly instead of offering a form that can't work.
     const net = await api.get("/auth/staff-network").catch((e) => (e instanceof ApiError && e.status === 403 ? { allowed: false, code: e.code } : null));
     if (net && net.allowed === false) return mount(signin.networkBlockedHtml(net.code));
+    if (!state.computerChecked) {
+      const pc = await api.get("/auth/computer").catch(() => null);
+      if (pc && pc.required && !pc.registered) return mount(signin.computerBlockedHtml());
+    }
     mount(signin.credentialsHtml({ email: state.pending && state.pending.email }));
   },
   async enrol() { mount(signin.enrolStartHtml({ email: state.pending && state.pending.email })); },
@@ -310,6 +316,15 @@ function need(v, keys) {
 }
 
 const handlers = {
+  async "computer-register"(v) {
+    const r = signin.computerRegisterBody(v);
+    if (r.error) return mount(signin.computerBlockedHtml({ error: r.error }));
+    let done;
+    try { done = await api.post("/auth/computer/register", r.body); } catch (e) {
+      return mount(signin.computerBlockedHtml({ error: e.status === 429 ? "Too many attempts. Wait a minute and try again." : msg(e) }));
+    }
+    mount(signin.computerBlockedHtml({ registered: (done && done.name) || "This computer" }));
+  },
   async login(v) {
     state.pending = { email: v.email };
     try {
@@ -318,6 +333,7 @@ const handlers = {
       const next = signin.nextStepAfterLogin(e);
       if (next.step === "organisation") { state.pending = { ...v }; return mount(signin.organisationHtml({ organisations: next.organisations })); }
       if (next.step === "enrol") return go("#/enrol");
+      if (next.step === "computer") { state.computerChecked = false; return mount(signin.computerBlockedHtml({ code: next.code })); }
       return mount(signin.credentialsHtml({ email: v.email, error: next.error }));
     }
     await afterSignIn();
@@ -330,6 +346,7 @@ const handlers = {
       state.pending = { email: creds.email };
       const next = signin.nextStepAfterLogin(e);
       if (next.step === "enrol") return go("#/enrol");
+      if (next.step === "computer") { state.computerChecked = false; return mount(signin.computerBlockedHtml({ code: next.code })); }
       return mount(signin.credentialsHtml({ email: creds.email, error: next.error || "Sign in again." }));
     }
     state.pending = null;
@@ -544,6 +561,7 @@ const actions = {
     }
   },
   "restart-signin"() { state.pending = null; go("#/signin"); },
+  "computer-continue"() { state.computerChecked = true; mount(signin.credentialsHtml({ email: state.pending && state.pending.email })); },
   async "mark-corrected-read"(d) { await api.post(`/clinic/corrected-reports/${encodeURIComponent(d.id)}/read`); render(); },
   async "withdraw-consent"(d) {
     if (!confirm("Record that the patient withdrew this consent? Reports on orders that rely on it can no longer be read.")) return;

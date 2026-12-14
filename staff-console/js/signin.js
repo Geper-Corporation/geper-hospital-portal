@@ -5,7 +5,9 @@
 
 import { esc } from "./util.js";
 
-export const STEPS = Object.freeze({ CREDENTIALS: "credentials", ORGANISATION: "organisation", ENROL: "enrol", ENROL_CODE: "enrol_code", PASSWORD: "password" });
+export const STEPS = Object.freeze({ CREDENTIALS: "credentials", ORGANISATION: "organisation", ENROL: "enrol", ENROL_CODE: "enrol_code", PASSWORD: "password", COMPUTER: "computer" });
+
+export const COMPUTER_CODES = Object.freeze(["computer_not_registered", "computers_not_set_up"]);
 
 // Work out the next sign-in step from the login answer. `err` is an ApiError or null (204).
 export function nextStepAfterLogin(err) {
@@ -15,6 +17,7 @@ export function nextStepAfterLogin(err) {
     return { step: STEPS.ORGANISATION, organisations: orgs.filter((o) => o && o.org_id).map((o) => ({ org_id: String(o.org_id), name: String(o.name || o.org_id) })) };
   }
   if (err.status === 403 && err.code === "second_factor_enrolment_required") return { step: STEPS.ENROL };
+  if (err.status === 403 && COMPUTER_CODES.includes(err.code)) return { step: STEPS.COMPUTER, code: err.code };
   if (err.status === 429) return { step: STEPS.CREDENTIALS, error: "Too many attempts. Wait a minute and try again." };
   if (err.status === 0) return { step: STEPS.CREDENTIALS, error: err.message };
   return { step: STEPS.CREDENTIALS, error: "Those details didn't work. Check your email, password and the 6-digit code from your authenticator app." };
@@ -137,6 +140,33 @@ export function passwordChangeBody(form) {
 }
 
 // Shown before sign-in when the server says this address is outside the hospital's allowed networks.
+// The console only works on hospital computers an Administrator has registered.
+// A code from the Administrator registers this one; until the first computer is
+// registered, only an Administrator can sign in (to register it).
+export function computerBlockedHtml({ code = "computer_not_registered", error = null, registered = null } = {}) {
+  const notSetUp = code === "computers_not_set_up";
+  return `<section class="auth-card" aria-labelledby="auth-title">
+    <h1 id="auth-title">${registered ? "Computer registered" : "Hospital computers only"}</h1>
+    ${registered ? `<p class="notice notice-ok" role="status">${esc(registered)} is now registered. You can sign in.</p>` : `<p class="lede">${notSetUp
+      ? "No hospital computers have been registered yet. An Administrator signs in once to register this hospital's computers."
+      : "The staff console only works on hospital computers your Administrator has registered. Phones, tablets and personal laptops can't be used, even on the hospital network."}</p>`}
+    ${errorBox(error)}
+    ${registered ? `<button type="button" class="btn btn-primary" data-action="computer-continue">Continue to sign in</button>` : `<h2>Register this computer</h2>
+    <p class="hint">If this is a hospital computer, ask your Administrator for a registration code for it.</p>
+    <form data-form="computer-register" novalidate>
+      ${field("code", "Registration code", { autocomplete: "off", hint: "12 letters and numbers, for example ABCD-EFGH-JK23." })}
+      <button type="submit" class="btn btn-primary">Register this computer</button>
+    </form>
+    <p class="small"><button type="button" class="link-button" data-action="computer-continue">I'm an Administrator setting up the hospital's computers</button></p>`}
+  </section>`;
+}
+
+export function computerRegisterBody(form) {
+  const code = String(form.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (code.length !== 12) return { error: "Enter the 12-letter registration code from your Administrator." };
+  return { body: { code: `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}` } };
+}
+
 export function networkBlockedHtml(code = "outside_hospital_network") {
   const notSetUp = code === "hospital_network_not_configured";
   return `<section class="auth-card" aria-labelledby="auth-title">
