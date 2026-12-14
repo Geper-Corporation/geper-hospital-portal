@@ -4,6 +4,7 @@
 
 export const SECTIONS = Object.freeze([
   { id: "worklist", label: "Worklist", any: ["report.list", "order.read", "sample.read", "report.corrected_notice.read"] },
+  { id: "journey", label: "Patient journey", any: ["order.read"] },
   { id: "patients", label: "Patients", any: ["patient.read"] },
   { id: "orders", label: "Orders", any: ["order.read"] },
   { id: "lab", label: "Lab", any: ["sample.read"] },

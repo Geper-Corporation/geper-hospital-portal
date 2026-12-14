@@ -14,6 +14,7 @@ import * as misc from "./misc.js";
 import * as admin from "./admin.js";
 import * as compliance from "./compliance.js";
 import * as help from "./help.js";
+import * as journey from "./journey.js";
 import { verifyBinding, overridesByVariant } from "./report.js";
 
 const state = { me: null, identity: null, flash: null, pending: null, returnTo: null, doc: null };
@@ -61,7 +62,7 @@ async function soft(p) {
 // Sidebar groups. A section not listed here falls into the last group, so a new
 // section in access.js still shows up without touching this file.
 const NAV_GROUPS = [
-  ["Clinical work", ["worklist", "patients", "orders", "lab", "reports", "corrected", "exceptions"]],
+  ["Clinical work", ["worklist", "journey", "patients", "orders", "lab", "reports", "corrected", "exceptions"]],
   ["Knowledge", ["knowledge", "soma", "documents", "retractions"]],
   ["Hospital", ["admin", "requests", "audit", "support"]],
   ["Help", ["help"]],
@@ -567,8 +568,8 @@ async function afterSignIn() {
 
 // Screens, forms and buttons from the administration and compliance modules plug in here.
 // Each module's register(ctx) returns { screens, handlers, actions } keyed like the maps above.
-const moduleCtx = { api, state, mount, flash, go, render, soft, need, msg, ApiError };
-for (const m of [admin, compliance, help]) {
+const moduleCtx = { api, state, mount, flash, go, render, soft, need, msg, ApiError, can, qs };
+for (const m of [admin, compliance, help, journey]) {
   const r = m.register(moduleCtx) || {};
   for (const [k, v] of Object.entries(r.screens || {})) { if (screens[k]) throw new Error(`screen ${k} defined twice`); screens[k] = v; }
   for (const [k, v] of Object.entries(r.handlers || {})) { if (handlers[k]) throw new Error(`form ${k} defined twice`); handlers[k] = v; }
