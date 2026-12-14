@@ -7,6 +7,7 @@ The screens hospital staff use. The APIs behind them are in the GEPER repository
 | `staff-console/` | The hospital staff console: plain HTML, CSS and JavaScript modules, with no build step. It is served at `/staff/` and calls the clinical API (see `docs/STAFF_CONSOLE.md`). |
 | `soma/static/` | Soma's web page, the genomics assistant: plain HTML, CSS and JavaScript modules. Soma's web service in GEPER (`soma-chatbot/soma/web/`) serves these files and answers their `/api/...` calls. |
 | `docs/` | How the console is served, and the API routes it uses. |
+| `scripts/` | The API contract check against GEPER, and the release build GEPER pins. |
 
 ## Tests
 

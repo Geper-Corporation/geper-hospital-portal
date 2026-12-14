@@ -56,6 +56,7 @@ export function credentialsHtml({ email = "", error = null } = {}) {
       <button type="submit" class="btn btn-primary">Sign in</button>
     </form>
     <p class="small"><a href="#/enrol">Setting up your authenticator for the first time?</a></p>
+    <p class="small"><a href="#/activate">Have an activation token for a new account or a password reset?</a></p>
   </section>`;
 }
 

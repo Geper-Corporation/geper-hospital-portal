@@ -15,9 +15,11 @@ import * as admin from "./admin.js";
 import * as compliance from "./compliance.js";
 import * as help from "./help.js";
 import * as journey from "./journey.js";
+import * as activate from "./activate.js";
+import * as alerts from "./alerts.js";
 import { verifyBinding, overridesByVariant } from "./report.js";
 
-const state = { me: null, identity: null, flash: null, pending: null, returnTo: null, doc: null };
+const state = { me: null, identity: null, flash: null, pending: null, returnTo: null, doc: null, activation: null, unreadAlerts: 0 };
 const api = createClient({ onUnauthorised: () => toSignIn() });
 
 const $main = () => document.getElementById("main");
@@ -48,7 +50,7 @@ function go(hash) {
 function toSignIn() {
   state.me = null;
   const r = location.hash;
-  if (r && !r.startsWith("#/signin") && !r.startsWith("#/enrol")) state.returnTo = r;
+  if (r && !r.startsWith("#/signin") && !r.startsWith("#/enrol") && !r.startsWith("#/activate")) state.returnTo = r;
   renderNav();
   go("#/signin");
 }
@@ -62,7 +64,7 @@ async function soft(p) {
 // Sidebar groups. A section not listed here falls into the last group, so a new
 // section in access.js still shows up without touching this file.
 const NAV_GROUPS = [
-  ["Clinical work", ["worklist", "journey", "patients", "orders", "lab", "reports", "corrected", "exceptions"]],
+  ["Clinical work", ["alerts", "worklist", "journey", "patients", "orders", "lab", "reports", "corrected", "exceptions"]],
   ["Knowledge", ["knowledge", "soma", "documents", "retractions"]],
   ["Hospital", ["admin", "requests", "audit", "support"]],
   ["Help", ["help"]],
@@ -70,7 +72,8 @@ const NAV_GROUPS = [
 
 function navItem(s, current) {
   if (s.external) return `<li><a href="${esc(s.href)}" target="_blank" rel="noopener">${icon(s.id)}${esc(s.label)}<span class="nav-ext" aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a></li>`;
-  return `<li><a href="#/${s.id === "worklist" ? "" : s.id}"${s.id === current ? ' aria-current="page"' : ""}>${icon(s.id)}${esc(s.label)}</a></li>`;
+  const count = s.id === "alerts" ? alerts.unreadBadge(state.unreadAlerts) : "";
+  return `<li><a href="#/${s.id === "worklist" ? "" : s.id}"${s.id === current ? ' aria-current="page"' : ""}>${icon(s.id)}${esc(s.label)}${count}</a></li>`;
 }
 
 function renderNav() {
@@ -282,14 +285,27 @@ const screens = {
   },
 };
 
+// Screens anyone may open before signing in.
+const PUBLIC_SCREENS = ["signin", "enrol", "password", "activate"];
+
+// The unread count beside "Alerts". A failure leaves the last count; alerts never block a screen.
+async function refreshUnread() {
+  if (!visibleSections(state.me).some((s) => s.id === "alerts")) return;
+  try {
+    const d = await api.get("/alerts?unread_only=true&limit=1");
+    state.unreadAlerts = Number(d && d.unread) || 0;
+  } catch { /* keep the last count */ }
+}
+
 async function render() {
   const { parts, query } = route();
   const name = parts[0] || "worklist";
-  if (!state.me && !["signin", "enrol", "password"].includes(name)) {
+  if (!state.me && !PUBLIC_SCREENS.includes(name)) {
     const who = await loadMe().catch(() => "signin");
     if (who === "signin") return toSignIn();
     if (who === "password") return go("#/password");
   }
+  if (state.me && !PUBLIC_SCREENS.includes(name)) refreshUnread().then(() => { if (state.me) renderNav(); });
   renderNav();
   const screen = screens[name];
   if (!screen) return mount(`<h1>Page not found</h1><p><a href="#/">Go to the worklist</a></p>`);
@@ -606,8 +622,8 @@ async function afterSignIn() {
 
 // Screens, forms and buttons from the administration and compliance modules plug in here.
 // Each module's register(ctx) returns { screens, handlers, actions } keyed like the maps above.
-const moduleCtx = { api, state, mount, flash, go, render, soft, need, msg, ApiError, can, qs };
-for (const m of [admin, compliance, help, journey]) {
+const moduleCtx = { api, state, mount, flash, go, render, soft, need, msg, ApiError, can, qs, afterSignIn };
+for (const m of [admin, compliance, help, journey, activate, alerts]) {
   const r = m.register(moduleCtx) || {};
   for (const [k, v] of Object.entries(r.screens || {})) { if (screens[k]) throw new Error(`screen ${k} defined twice`); screens[k] = v; }
   for (const [k, v] of Object.entries(r.handlers || {})) { if (handlers[k]) throw new Error(`form ${k} defined twice`); handlers[k] = v; }
@@ -650,5 +666,16 @@ document.addEventListener("click", async (ev) => {
   finally { if (document.body.contains(b)) busy(b, false); }
 });
 
-window.addEventListener("hashchange", render);
+// A link with the token in its fragment (`#token=...`, the reset email) opens the password page. The token is
+// taken into memory and wiped from the address bar and the history at once, so it is never bookmarked or shared.
+function takeTokenFromLocation() {
+  const token = activate.tokenFromHash(location.hash);
+  if (!token) return;
+  state.activation = { token };
+  const dir = location.pathname.replace(/[^/]*$/, "");
+  history.replaceState(null, "", dir + "#/activate");
+}
+
+window.addEventListener("hashchange", () => { takeTokenFromLocation(); render(); });
+takeTokenFromLocation();
 render();

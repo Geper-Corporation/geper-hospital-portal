@@ -84,7 +84,56 @@ export const CODES = Object.freeze({
   support_ticket_already_closed: "This request is already closed.",
   support_ticket_not_reopenable: "This request can't be reopened.",
   support_reopen_window_passed: "The time to reopen this request has passed. Open a new request instead.",
+  invalid_support_access_hours: "Choose how long GEPER Labs support may look: a whole number of hours.",
+  support_access_already_granted: "GEPER Labs support already has access on this request. End it first to give it again.",
+  support_access_not_active: "GEPER Labs support has no access on this request to end.",
+  support_access_ticket_not_open: "You can give GEPER Labs support access only while the request is open.",
+  support_access_needs_shared_servers: "GEPER Labs support can look at this system only when it runs on GEPER's own servers. Attach what they need to the request instead.",
+  support_tickets_off: "Support requests are turned off on this system. Email GEPER Labs support at the address shown instead.",
+  support_exchange_not_offline: "Request files are used only on a system that has no live connection to GEPER Labs.",
+  invalid_support_file: "This is not a GEPER Labs support file, or it is damaged or too large.",
+  support_file_signature_invalid: "This file's signature doesn't match. It was changed after GEPER Labs made it, or it was made for another hospital. Ask GEPER Labs to send it again.",
+  support_file_wrong_hospital: "This file is for another hospital or another request.",
+  support_file_wrong_direction: "This is a request file made here for GEPER Labs, not a reply from GEPER Labs.",
+  support_exchange_not_set_up: "Request files can't be signed yet: the signing key is not set up on this system. Ask your IT team or GEPER Labs.",
+  support_link_unavailable: "GEPER Labs couldn't be reached over the approved connection. Download the request file and email it instead.",
+  support_link_not_set_up: "The approved connection to GEPER Labs is not set up on this system.",
 });
+
+export const SUPPORT_ACTION_LABELS = Object.freeze({
+  staff_unlocked: "Unlocked an account",
+  staff_sign_in_reset: "Reset a sign-in (the person was emailed a link to choose their own password)",
+  setting_changed: "Changed a hospital setting",
+});
+
+export const SUPPORT_SETTING_LABELS = Object.freeze({
+  address_line1: "Address line 1",
+  address_line2: "Address line 2",
+  city: "City",
+  region: "State or region",
+  postal_code: "PIN or postal code",
+  country: "Country",
+});
+
+// How requests reach GEPER Labs on this system (GET /admin/support/contact `tickets_mode`):
+// on (straight away), link (signed files over an approved connection), offline (signed files you email), off (email only).
+export function ticketsMode(contact) {
+  const m = contact && typeof contact.tickets_mode === "string" ? contact.tickets_mode : "on";
+  return ["on", "link", "offline", "off"].includes(m) ? m : "on";
+}
+
+export function usesFiles(contact) {
+  const m = ticketsMode(contact);
+  return m === "offline" || m === "link";
+}
+
+// Hours for support access: empty means the system's usual length; otherwise a whole number in range.
+export function parseAccessHours(v, max = 24) {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > max) return NaN;
+  return n;
+}
 
 // ---------- Small pieces ----------
 
@@ -239,21 +288,36 @@ export function userDetailHtml(user) {
 
 export const SHOWN_ONCE = "This is shown only once and won't be shown again. Copy it now and pass it on securely.";
 
-export function secretOnceHtml({ title, lede = "", secretLabel = "Code", secret = "", facts = [], back = "#/admin", backText = "Done" } = {}) {
+export function secretOnceHtml({ title, lede = "", secretLabel = "Code", secret = "", facts = [], back = "#/admin", backText = "Done", extra = "" } = {}) {
   const body = (facts.length ? dl(facts.map(([k, v]) => [k, esc(v)])) : "") +
     section(secretLabel,
       `<p><code id="admin-one-time" class="secret wrap">${esc(secret)}</code></p>` +
       `<p><button type="button" class="btn" data-action="admin-copy" data-target="admin-one-time">Copy</button></p>` +
-      notice(SHOWN_ONCE, "warn")) +
+      notice(SHOWN_ONCE, "warn")) + extra +
     `<p><a class="btn btn-primary" href="${esc(back)}">${esc(backText)}</a></p>`;
   return page(title || "One-time code", body, { lede });
 }
 
-export function invitationIssuedHtml(inv, { back = "#/admin/invitations" } = {}) {
+// The link form of an activation token: `<console address>#token=<token>`. The token sits in the fragment, so it never
+// reaches a server log; the console wipes it from the address bar as soon as the page opens.
+export function activationLink(consoleUrl, token) {
+  const base = String(consoleUrl || "").replace(/#.*$/, "").replace(/\?.*$/, "");
+  if (!/^https?:\/\//.test(base) || !token) return "";
+  return `${base}#token=${encodeURIComponent(String(token))}`;
+}
+
+export function invitationIssuedHtml(inv, { back = "#/admin/invitations", consoleUrl = "" } = {}) {
   const i = inv || {};
+  const url = activationLink(consoleUrl, i.activation_token);
+  const linkPart = url
+    ? section("Or send a link", `<p>The person can open this link on a hospital computer instead of typing the token. It works once, like the token.</p>` +
+      `<p><code id="admin-one-time-link" class="secret wrap">${esc(url)}</code></p>` +
+      `<p><button type="button" class="btn" data-action="admin-copy" data-target="admin-one-time-link">Copy link</button></p>`)
+    : "";
   return secretOnceHtml({
     title: i.purpose === "password_reset" ? "Password reset invitation made" : "Invitation made",
-    lede: "Give this activation token to the person. They use it to set their password.",
+    lede: "Give this activation token to the person. On the sign-in page they choose \"Have an activation token?\" and use it to set their password.",
+    extra: linkPart,
     secretLabel: "Activation token",
     secret: i.activation_token,
     facts: [["Email", i.email], ["Roles", (i.roles || []).map(roleLabel).join(", ") || "None"], ["Expires", fmtDateTime(i.expires_at)]],
@@ -527,8 +591,26 @@ export function supportListHtml(data, contact, query = {}) {
   const prev = offset > 0 ? `<a class="btn" href="${esc("#/support" + qs({ status: query.status, offset: Math.max(0, offset - limit) }))}">Previous</a>` : "";
   const next = rows.length >= limit ? `<a class="btn" href="${esc("#/support" + qs({ status: query.status, offset: offset + limit }))}">Next</a>` : "";
   const nav = prev || next ? `<nav class="pager" aria-label="Pages">${prev}${next}</nav>` : "";
-  return page("GEPER Labs support", supportContactLine(contact) + errorNotice(data) + filter + list + nav,
+  const mode = ticketsMode(contact);
+  if (contact && (contact.tickets_enabled === false || mode === "off")) {
+    return page("GEPER Labs support", notice("Support requests are turned off on this system. Email GEPER Labs support instead, and leave out patient names, MRNs, dates of birth and report contents.", "warn") + supportContactLine(contact),
+      { lede: "Ask GEPER Labs for help with the system." });
+  }
+  return page("GEPER Labs support", supportContactLine(contact) + errorNotice(data) + supportFilesHtml(contact) + filter + list + nav,
     { actions: `<a class="btn btn-primary" href="#/support/new">New support request</a>`, lede: "Ask GEPER Labs for help with the system. Your requests and their replies are listed here." });
+}
+
+// Importing GEPER Labs' reply files, and the approved connection's sync, where requests travel as signed files.
+export function supportFilesHtml(contact) {
+  if (!usesFiles(contact)) return "";
+  const link = ticketsMode(contact) === "link";
+  const sync = link
+    ? `<p>Send your open requests to GEPER Labs and fetch their replies over the approved connection.</p><p><button type="button" class="btn btn-primary" data-action="support-sync">Sync with GEPER Labs</button></p>`
+    : `<p>This system has no live connection to GEPER Labs. Open a request to download its file, and email the file to GEPER Labs support.</p>`;
+  const importForm = form("support-import",
+    `<div class="field"><label for="f-reply-file">Reply file from GEPER Labs</label><p class="hint" id="f-reply-file-hint">The .json file GEPER Labs emailed you. It is checked before anything is added.</p><input id="f-reply-file" name="reply_file" type="file" accept=".json,application/json" required aria-describedby="f-reply-file-hint"></div>`,
+    { submit: "Import reply" });
+  return section(link ? "Connection to GEPER Labs" : "Files to and from GEPER Labs", sync + `<h3>Import a reply</h3>` + importForm, { id: "support-files" });
 }
 
 export function supportNewHtml(contact, { values = {} } = {}) {
@@ -621,7 +703,71 @@ export function supportTicketHtml(t, contact) {
   ].filter(Boolean).join("");
   const reopenNote = k.can_reopen && k.reopen_until ? `<p class="hint">You can reopen this request until ${esc(fmtDateTime(k.reopen_until))}.</p>` : "";
   const side = `<aside class="ticket-side panel" aria-label="Request details"><h2>Details</h2>${facts}${buttons ? `<div class="ticket-actions">${buttons}</div>` : ""}${reopenNote}</aside>`;
-  return page(k.subject || "Support request", supportContactLine(contact) + `<div class="ticket-layout">${thread}${side}</div>` + backLink("#/support", "Back to support requests"));
+  const extra = supportAccessHtml(k, contact) + supportActionsHtml(k.support_actions) + ticketFileHtml(k, contact);
+  return page(k.subject || "Support request", supportContactLine(contact) + `<div class="ticket-layout">${thread}${side}</div>` + extra + backLink("#/support", "Back to support requests"));
+}
+
+// GEPER Labs support's access on one request: the hospital's settings, staff accounts and error log, for a few hours.
+// Never patient records, reports or samples. Read only unless the Administrator also allows the few safe fixes.
+export function supportAccessHtml(t, contact) {
+  const k = t || {};
+  const id = String(k.ticket_id || "");
+  const a = k.support_access;
+  const what = `<p>GEPER Labs support can see this hospital's settings, staff accounts (names, roles, whether they are locked) and the system's error log. They can never see patient records, orders, samples or reports. Everything they look at is written to your activity log.</p>`;
+  if (a) {
+    const fixes = a.allows_actions
+      ? `<p>${badge("Read and make safe fixes", "warn")} They may also unlock a staff account, reset a staff member's sign-in (the person is emailed a link to choose their own password; nobody else sees it) and correct the hospital's postal address. They can't change an Administrator's account or anything clinical.</p>`
+      : `<p>${badge("Read only", "neutral")} They can look but can't change anything.</p>`;
+    return section("GEPER Labs support's access", what + dl([
+      ["Given by", esc(a.granted_by_name || "Not recorded")],
+      ["Given", esc(fmtDateTime(a.granted_at))],
+      ["Ends", esc(fmtDateTime(a.expires_at))],
+    ]) + fixes + `<p><button type="button" class="btn btn-danger" data-action="support-access-revoke" data-id="${esc(id)}">End access now</button></p>
+      <p class="hint">Access also ends by itself at the time above, and when this request is closed.</p>`, { id: "support-access" });
+  }
+  if (!k.can_grant_access) return "";
+  const c = contact || {};
+  const max = Number(c.support_access_max_hours) || 24;
+  const def = Number(c.support_access_default_hours) || 4;
+  const choice = (value, labelText, hint, checked) => `<div class="access-choice"><div class="choice"><input type="radio" id="f-allow-${value}" name="allow_actions" value="${value}"${checked ? " checked" : ""} aria-describedby="f-allow-${value}-hint"><label for="f-allow-${value}">${esc(labelText)}</label></div><p class="hint" id="f-allow-${value}-hint">${esc(hint)}</p></div>`;
+  return section("Let GEPER Labs support look", what + form("support-access-grant",
+    `<fieldset><legend>What they may do</legend>` +
+      choice("false", "Read only", "They can look but can't change anything. Choose this unless they asked for more.", true) +
+      choice("true", "Read and make safe fixes", "They may also unlock a staff account, reset a staff member's sign-in (the person is emailed a link to choose their own password) and correct the hospital's postal address. Never an Administrator's account, and nothing clinical. You and GEPER Labs are emailed about every fix.", false) +
+    `</fieldset>` +
+    field("hours", "For how many hours", { type: "number", inputmode: "numeric", value: String(def), hint: `1 to ${max} hours. Access ends by itself after that, or when you end it or close the request.` }),
+    { submit: "Give access", data: { id, max: String(max) } }), { id: "support-access" });
+}
+
+export function supportActionsHtml(list) {
+  const rows = Array.isArray(list) ? list : [];
+  if (!rows.length) return "";
+  const what = (r) => {
+    if (r.action === "setting_changed") {
+      const name = labelFor(SUPPORT_SETTING_LABELS, r.setting);
+      return `${esc(labelFor(SUPPORT_ACTION_LABELS, r.action))}: ${esc(name)}, from <q>${esc(r.old_value || "empty")}</q> to <q>${esc(r.new_value || "empty")}</q>`;
+    }
+    return esc(labelFor(SUPPORT_ACTION_LABELS, r.action));
+  };
+  return section("Fixes GEPER Labs support made", table([
+    { label: "When", render: (r) => esc(fmtDateTime(r.created_at)) },
+    { label: "Who", render: (r) => esc(r.by) },
+    { label: "What", render: what },
+    { label: "For", render: (r) => (r.target_user_id ? `<a href="#/admin/users/${encodeURIComponent(String(r.target_user_id))}">${esc(r.target_name || "Staff member")}</a>` : esc(r.target_name || "")) },
+  ], rows), { id: "support-actions" });
+}
+
+// Where requests travel as signed files (no live connection to GEPER Labs), each request has a file to send.
+export function ticketFileHtml(t, contact) {
+  if (!usesFiles(contact)) return "";
+  const id = encodeURIComponent(String((t && t.ticket_id) || ""));
+  const email = contact && contact.email ? String(contact.email) : "";
+  const how = ticketsMode(contact) === "link"
+    ? "This system sends requests to GEPER Labs over an approved connection when you press Sync with GEPER Labs on the requests list. If the connection is down, download this request's file and email it instead."
+    : `This system has no live connection to GEPER Labs. After you raise a request or reply, download its file and email it to ${email || "GEPER Labs support"} as an attachment. GEPER Labs emails a reply file back: import it on the requests list.`;
+  return section("Send this request to GEPER Labs", `<p>${esc(how)}</p>
+    <p><a class="btn btn-primary" href="/admin/support/tickets/${id}/export" download>Download request file</a></p>
+    <p class="hint">The file holds the request and its replies, signed so GEPER Labs can tell it came from this hospital unchanged. Don't edit it.</p>`, { id: "ticket-file" });
 }
 
 // Check an attachment in the browser before it is read and sent.
@@ -663,6 +809,8 @@ export function register(ctx) {
   const withCode = (body, v) => { const c = cleanCode(v.totp_code); if (c) body.totp_code = c; return body; };
   const hoursOrFail = (v) => { const h = parseHours(v.expires_in_hours); if (Number.isNaN(h)) bad("Enter a number of hours from 1 to 336."); return h; };
   const userHash = (id) => `#/admin/users/${enc(id)}`;
+  // This console's own address (the folder it is served from), for activation links.
+  const consoleUrl = () => (typeof location !== "undefined" ? `${location.origin}${location.pathname.replace(/[^/]*$/, "")}` : "");
 
   const screens = {
     async admin(parts, query) {
@@ -736,7 +884,7 @@ export function register(ctx) {
       const body = withCode({}, v);
       if (h !== undefined) body.expires_in_hours = h;
       const inv = await call(api.post(`/admin/users/${enc(d.id)}/password-reset-invitation`, body));
-      mount(invitationIssuedHtml(inv, { back: userHash(d.id) }));
+      mount(invitationIssuedHtml(inv, { back: userHash(d.id), consoleUrl: consoleUrl() }));
     },
     async "admin-mfa-recovery-request"(v, d) {
       const body = withCode({}, v);
@@ -762,14 +910,14 @@ export function register(ctx) {
       if (v.approver_basis) body.approver_basis = v.approver_basis;
       if (h !== undefined) body.expires_in_hours = h;
       const inv = await call(api.post("/admin/invitations", body));
-      mount(invitationIssuedHtml(inv));
+      mount(invitationIssuedHtml(inv, { consoleUrl: consoleUrl() }));
     },
     async "admin-invitation-resend"(v, d) {
       const h = hoursOrFail(v);
       const body = withCode({}, v);
       if (h !== undefined) body.expires_in_hours = h;
       const inv = await call(api.post(`/admin/invitations/${enc(d.id)}/resend`, body));
-      mount(invitationIssuedHtml(inv));
+      mount(invitationIssuedHtml(inv, { consoleUrl: consoleUrl() }));
     },
 
     async "admin-patient-login-new"(v) {
@@ -850,6 +998,28 @@ export function register(ctx) {
       flash("Support request sent. GEPER Labs support will reply here.");
       go(made && made.ticket_id ? `#/support/${enc(made.ticket_id)}` : "#/support");
     },
+    async "support-access-grant"(v, d) {
+      const hours = parseAccessHours(v.hours, Number(d.max) || 24);
+      if (Number.isNaN(hours)) bad(`Enter a whole number of hours from 1 to ${Number(d.max) || 24}.`);
+      const allow = v.allow_actions === "true";
+      const question = allow
+        ? "Let GEPER Labs support see this hospital's settings, staff accounts and error log, and make the safe fixes listed? They can never see patient records."
+        : "Let GEPER Labs support see this hospital's settings, staff accounts and error log, read only? They can never see patient records.";
+      if (!ask(question)) return;
+      const body = { allow_actions: allow };
+      if (hours !== undefined) body.hours = hours;
+      await call(api.post(`/admin/support/tickets/${enc(d.id)}/access`, body));
+      flash(allow ? "GEPER Labs support can now look and make safe fixes on this request." : "GEPER Labs support can now look, read only, on this request."); render();
+    },
+    async "support-import"(v) {
+      const file = v.reply_file && typeof v.reply_file === "object" ? v.reply_file : null;
+      if (!file || !file.size) bad("Choose the reply file GEPER Labs sent you.");
+      if (file.size > 4 * 1024 * 1024) bad(CODES.invalid_support_file);
+      const text = await file.text();
+      const t = await call(api.post("/admin/support/import-reply", { file: text }));
+      flash("Reply imported.");
+      go(t && t.ticket_id ? `#/support/${enc(t.ticket_id)}` : "#/support");
+    },
     async "support-reply"(v, d) {
       need(v, ["body"]);
       await call(api.post(`/admin/support/tickets/${enc(d.id)}/replies`, { body: v.body }));
@@ -895,6 +1065,19 @@ export function register(ctx) {
       if (!ask("Close this support request? You can reopen it for a short time afterwards.")) return;
       await call(api.post(`/admin/support/tickets/${enc(d.id)}/close`));
       flash("Request closed."); render();
+    },
+    async "support-access-revoke"(d) {
+      if (!ask("End GEPER Labs support's access on this request now?")) return;
+      await call(api.post(`/admin/support/tickets/${enc(d.id)}/access/revoke`));
+      flash("GEPER Labs support's access has ended."); render();
+    },
+    async "support-sync"() {
+      const r = await call(api.post("/admin/support/sync"));
+      const sent = Number(r && r.sent) || 0;
+      const got = Number(r && r.replies_imported) || 0;
+      const refused = Number(r && r.replies_refused) || 0;
+      flash(`Sent ${sent} open ${sent === 1 ? "request" : "requests"}. ${got} ${got === 1 ? "reply" : "replies"} imported.${refused ? ` ${refused} could not be checked and were not added.` : ""}`, refused ? "warn" : "ok");
+      render();
     },
     async "support-reopen"(d) {
       await call(api.post(`/admin/support/tickets/${enc(d.id)}/reopen`));

@@ -3,6 +3,7 @@
 // every action again, so hiding a section is about clarity, never security.
 
 export const SECTIONS = Object.freeze([
+  { id: "alerts", label: "Alerts", any: ["report.list", "order.read", "sample.read", "report.read", "patient.read"], roles: ["administrator", "orderer", "lab_technician", "interpreter", "approver", "auditor", "legal_and_privacy"] },
   { id: "worklist", label: "Worklist", any: ["report.list", "order.read", "sample.read", "report.corrected_notice.read"] },
   { id: "journey", label: "Patient journey", any: ["order.read"] },
   { id: "patients", label: "Patients", any: ["patient.read"] },

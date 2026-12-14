@@ -119,6 +119,10 @@ body.signed-in .sidebar {
 #nav .nav-icon { flex: none; width: 18px; height: 18px; opacity: .85; }
 #nav a[aria-current="page"] .nav-icon { opacity: 1; color: var(--accent); }
 .nav-ext { margin-left: auto; color: var(--side-muted); font-size: .85em; }
+.nav-count { margin-left: auto; min-width: 1.5rem; padding: 0 .4rem; border-radius: 999px; background: #fff; color: var(--side); font-size: .75rem; font-weight: 700; line-height: 1.35rem; text-align: center; }
+#nav a[aria-current="page"] .nav-count { background: var(--accent); color: var(--on-accent); }
+.access-choice { border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem .75rem; margin: 0 0 .6rem; }
+.access-choice .hint { margin: .15rem 0 0 1.6rem; }
 .nav-account { margin: 0 -.2rem; padding: .7rem .2rem .3rem; border-radius: 12px; background: rgb(255 255 255 / 0.08); border: 1px solid rgb(255 255 255 / 0.08); }
 .nav-who { margin: 0 .85rem .5rem; font-size: .78rem; color: var(--side-muted); }
 #nav .link-button { background: none; border: 0; font: inherit; font-size: .9rem; cursor: pointer; }

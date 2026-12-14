@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Console and Soma tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test staff-console/tests/*.test.mjs
+      - run: node --test soma/tests/*.test.mjs
+
+  api-contract:
+    name: API contract with GEPER
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # Every API path and method the console calls must be in GEPER master's published API description.
+      - run: node scripts/check-api-contract.mjs
+
+  release-build:
+    name: Release build matches GEPER's check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build a trial release
+        run: python3 -I scripts/build_release.py v0.0.0-ci --out dist
+      - name: Check it with GEPER's own release tool
+        run: |
+          curl -fsSL -o staff_portal_release.py https://raw.githubusercontent.com/kislay-prasad/GEPER/master/shared/staff_portal_release.py
+          printf 'repository = kislay-prasad/geper-hospital-portal\n%s\n' "$(cat dist/PIN.txt)" > pin.txt
+          mkdir -p check && python3 -I staff_portal_release.py --pin pin.txt fetch --out check/portal --from-file dist/geper-hospital-portal-v0.0.0-ci.tar.gz
