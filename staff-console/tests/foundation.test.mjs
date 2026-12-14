@@ -194,3 +194,12 @@ test("model status and overrides read defensively", () => {
   ]);
   assert.deepEqual([...m.keys()], ["1:5:A>T"]);
 });
+
+test("Reports appears only for roles that can list reports", () => {
+  // An Administrator opens single reports (from alerts) with report.read but GEPER does not give it the list (report.list), so the menu item
+  // would lead to "Not permitted".
+  const admin = { roles: ["Administrator"], capabilities: ["report.read", "order.read"] };
+  assert.ok(!visibleSections(admin).some((s) => s.id === "reports"));
+  const interpreter = { roles: ["Interpreter"], capabilities: ["report.list", "report.read"] };
+  assert.ok(visibleSections(interpreter).some((s) => s.id === "reports"));
+});

@@ -9,7 +9,7 @@ export const SECTIONS = Object.freeze([
   { id: "patients", label: "Patients", any: ["patient.read"] },
   { id: "orders", label: "Orders", any: ["order.read"] },
   { id: "lab", label: "Lab", any: ["sample.read"] },
-  { id: "reports", label: "Reports", any: ["report.list", "report.read"] },
+  { id: "reports", label: "Reports", any: ["report.list"] }, // the list page; an Administrator holds report.read (single reports, from alerts) but not report.list
   { id: "corrected", label: "Corrected reports", any: ["report.corrected_notice.read"] },
   { id: "exceptions", label: "Exceptions", roles: ["administrator", "orderer", "lab_technician", "interpreter", "approver", "auditor"] },
   { id: "knowledge", label: "Knowledge", any: ["knowledge.search", "knowledge.list"] },
