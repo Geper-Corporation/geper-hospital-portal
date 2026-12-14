@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag vX.Y.Z on main to publish that portal release. The release notes print the line for GEPER's pin
+# Push a tag vX.Y.Z on main, or publish a release vX.Y.Z on GitHub's Releases page (which makes the tag), to publish that
+# portal release. The release notes print the line for GEPER's pin
 # (deployment/staff-portal/PORTAL_RELEASE in kislay-prasad/GEPER).
 on:
   push:
@@ -42,5 +43,11 @@ jobs:
             cat dist/PIN.txt
             echo '```'
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" "dist/geper-hospital-portal-$GITHUB_REF_NAME.tar.gz" --title "$GITHUB_REF_NAME" --notes-file notes.md
+          # The release may already exist (made on GitHub's Releases page, which also makes the tag): then add the archive to it.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "dist/geper-hospital-portal-$GITHUB_REF_NAME.tar.gz" --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" "dist/geper-hospital-portal-$GITHUB_REF_NAME.tar.gz" --title "$GITHUB_REF_NAME" --notes-file notes.md
+          fi
           cat dist/PIN.txt >> "$GITHUB_STEP_SUMMARY"
