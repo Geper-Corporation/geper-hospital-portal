@@ -28,12 +28,7 @@ jobs:
         run: |
           curl -fsSL -o staff_portal_release.py https://raw.githubusercontent.com/kislay-prasad/GEPER/master/shared/staff_portal_release.py
           printf 'repository = kislay-prasad/geper-hospital-portal\n%s\n' "$(cat dist/PIN.txt)" > pin.txt
-          python3 -I - <<'PY'
-          import importlib.util, tempfile
-          spec = importlib.util.spec_from_file_location("spr", "staff_portal_release.py")
-          spr = importlib.util.module_from_spec(spec); spec.loader.exec_module(spr)
-          print(spr.fetch(spr.load_pin("pin.txt"), tempfile.mkdtemp() + "/portal", from_file="dist/geper-hospital-portal-" + spr.load_pin("pin.txt").version + ".tar.gz"))
-          PY
+          mkdir -p check && python3 -I staff_portal_release.py --pin pin.txt fetch --out check/portal --from-file "dist/geper-hospital-portal-$GITHUB_REF_NAME.tar.gz"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
