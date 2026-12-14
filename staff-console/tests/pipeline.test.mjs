@@ -60,3 +60,11 @@ test("the Interpretation step is dated", () => {
   assert.equal(step.status, "done");
   assert.equal(step.at, "2026-12-03T15:00:00Z");
 });
+
+test("a hung run and a failed pipeline QC say what happened", () => {
+  const hung = lab.runStatus(run("failed", { last_error_code: "pipeline_no_progress" }));
+  assert.match(hung, /no progress for too long/);
+  const qc = lab.runStatus(run("failed", { last_error_code: "pipeline_qc_failed" }));
+  assert.match(qc, /own quality check failed/);
+  assert.match(qc, /lab&#39;s QC passed|lab's QC passed/);
+});

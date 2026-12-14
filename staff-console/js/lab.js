@@ -163,6 +163,8 @@ export const RUN_ERROR_LABELS = {
   pipeline_run_failed: "The pipeline run failed. The lab has an exception to look at.",
   pipeline_no_vcf: "The pipeline finished without a result file.",
   pipeline_run_lost: "The pipeline no longer knows this run.",
+  pipeline_no_progress: "The pipeline made no progress for too long and was stopped. You can start the analysis again.",
+  pipeline_qc_failed: "The pipeline's own quality check failed the sequencing files, although the lab's QC passed them. Nothing was sent on; the lab has an exception to look at.",
   analysis_already_active: "An analysis request for this sample was already active.",
 };
 
