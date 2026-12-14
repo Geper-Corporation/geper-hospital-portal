@@ -16,7 +16,7 @@ test("a login refused for an unregistered computer leads to the computer screen"
 
 test("the computer screen says phones are refused and offers a registration code", () => {
   const html = signin.computerBlockedHtml();
-  assert.match(html, /Phones, tablets and personal laptops/);
+  assert.match(html, /Not permitted/);
   assert.match(html, /data-form="computer-register"/);
   assert.match(html, /data-action="computer-continue"/);
   assert.match(signin.computerBlockedHtml({ code: "computers_not_set_up" }), /No hospital computers have been registered yet/);

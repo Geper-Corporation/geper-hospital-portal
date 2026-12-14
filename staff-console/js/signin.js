@@ -146,13 +146,12 @@ export function passwordChangeBody(form) {
 export function computerBlockedHtml({ code = "computer_not_registered", error = null, registered = null } = {}) {
   const notSetUp = code === "computers_not_set_up";
   return `<section class="auth-card" aria-labelledby="auth-title">
-    <h1 id="auth-title">${registered ? "Computer registered" : "Hospital computers only"}</h1>
+    <h1 id="auth-title">${registered ? "Computer registered" : "Not permitted"}</h1>
     ${registered ? `<p class="notice notice-ok" role="status">${esc(registered)} is now registered. You can sign in.</p>` : `<p class="lede">${notSetUp
-      ? "No hospital computers have been registered yet. An Administrator signs in once to register this hospital's computers."
-      : "The staff console only works on hospital computers your Administrator has registered. Phones, tablets and personal laptops can't be used, even on the hospital network."}</p>`}
+      ? "Not permitted. No hospital computers have been registered yet."
+      : "Not permitted. This computer is not a registered hospital computer."}</p>`}
     ${errorBox(error)}
-    ${registered ? `<button type="button" class="btn btn-primary" data-action="computer-continue">Continue to sign in</button>` : `<h2>Register this computer</h2>
-    <p class="hint">If this is a hospital computer, ask your Administrator for a registration code for it.</p>
+    ${registered ? `<button type="button" class="btn btn-primary" data-action="computer-continue">Continue to sign in</button>` : `<p class="hint">Hospital computer? Ask your Administrator for a registration code.</p>
     <form data-form="computer-register" novalidate>
       ${field("code", "Registration code", { autocomplete: "off", hint: "12 letters and numbers, for example ABCD-EFGH-JK23." })}
       <button type="submit" class="btn btn-primary">Register this computer</button>
@@ -170,9 +169,9 @@ export function computerRegisterBody(form) {
 export function networkBlockedHtml(code = "outside_hospital_network") {
   const notSetUp = code === "hospital_network_not_configured";
   return `<section class="auth-card" aria-labelledby="auth-title">
-    <h1 id="auth-title">Hospital network only</h1>
+    <h1 id="auth-title">Not permitted</h1>
     <p class="lede">${notSetUp
       ? "The hospital network has not been set up for this console yet. Your administrator sets it up, with help from GEPER Labs support at support@geper.in."
-      : "The staff console only works on a hospital workstation connected to the hospital network. Open it from a workstation inside the hospital."}</p>
+      : "Not permitted. This staff console can only be used on a registered hospital computer on the hospital network."}</p>
   </section>`;
 }
