@@ -136,3 +136,17 @@ test("importing a reply file sends its text; sync reports what moved", async () 
   assert.match(w.flashes.at(-1)[0], /Sent 2 open requests\. 1 reply imported\./);
   await assert.rejects(() => w.r.handlers["support-import"]({ reply_file: { size: 0 } }), /Choose the reply file/);
 });
+
+
+
+test("hospital number lookup fills the patient id, or points to the existing login", () => {
+  const { patientLoginsHtml, lookupResultHtml } = admin;
+  const page = patientLoginsHtml();
+  assert.ok(page.includes('data-form="admin-patient-lookup"') && page.includes('name="mrn"'));
+  const found = patientLoginsHtml({ found: { patient_id: "p-123", patient_login_id: null, portal_login_disabled: null } });
+  assert.match(found, /name="patient_id"[^>]*value="p-123"|value="p-123"[^>]*name="patient_id"/);
+  const has = lookupResultHtml({ patient_id: "p-123", patient_login_id: "l-9", portal_login_disabled: true });
+  assert.ok(has.includes("l-9") && has.includes("disabled"));
+  const existing = patientLoginsHtml({ found: { patient_id: "p-123", patient_login_id: "l-9", portal_login_disabled: false } });
+  assert.ok(!/value="p-123"/.test(existing));
+});

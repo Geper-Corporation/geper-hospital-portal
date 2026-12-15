@@ -384,10 +384,23 @@ export function rolesFromValues(v) {
 
 // ---------- Patient portal logins ----------
 
-export function patientLoginsHtml({ created = null } = {}) {
+// What the hospital number lookup found: the patient's id, and the portal login they already have (if any). Nothing else about the patient.
+export function lookupResultHtml(found) {
+  if (!found) return "";
+  if (found.patient_login_id) {
+    const state = found.portal_login_disabled ? "disabled" : "active";
+    return notice(`This patient already has a portal login (${state}). Its login id is ${found.patient_login_id}. Use it under "Manage an existing login".`, "info");
+  }
+  return notice(`Patient found. Their patient id is filled in below.`, "ok");
+}
+
+export function patientLoginsHtml({ created = null, found = null } = {}) {
   const made = created ? notice(`Portal login made. Its login id is ${created}. Keep it to manage the login later.`, "ok") : "";
+  const lookup = section("Find the patient", form("admin-patient-lookup",
+    field("mrn", "Hospital number", { required: true, autocomplete: "off", hint: "The patient's record number exactly as your hospital records it. Only the patient id comes back." }),
+    { submit: "Find patient" }) + lookupResultHtml(found));
   const create = section("Set up a portal login", form("admin-patient-login-new",
-    field("patient_id", "Patient id", { required: true, hint: "Shown on the patient's page." }) +
+    field("patient_id", "Patient id", { required: true, value: found && !found.patient_login_id ? found.patient_id : "", hint: "Find it above with the hospital number." }) +
     field("email", "Patient's email", { type: "email", required: true, autocomplete: "off" }) +
     field("password", "Temporary password", { type: "password", required: true, autocomplete: "new-password", hint: "Give it to the patient in person. They change it when they first sign in." }),
     { submit: "Set up portal login" }));
@@ -401,7 +414,7 @@ export function patientLoginsHtml({ created = null } = {}) {
       rowField("pl-id-3", "login_id", "Portal login id", { required: true }) +
       rowField("pl-pw", "password", "New temporary password", { type: "password", required: true, autocomplete: "new-password" }),
       { submit: "Set password" }));
-  return page("Patient portal logins", made + create + manage + backLink("#/admin", "Back to administration"));
+  return page("Patient portal logins", made + lookup + create + manage + backLink("#/admin", "Back to administration"));
 }
 
 // ---------- Tests catalogue ----------
@@ -920,6 +933,17 @@ export function register(ctx) {
       mount(invitationIssuedHtml(inv, { consoleUrl: consoleUrl() }));
     },
 
+    async "admin-patient-lookup"(v) {
+      need(v, ["mrn"]);
+      let found;
+      try {
+        found = await call(api.post("/admin/patients/lookup", { mrn: v.mrn.trim() }));
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) throw new ApiError(404, "not_found", "No patient in your hospital has that hospital number. Check it and try again.", e.body);
+        throw e;
+      }
+      mount(patientLoginsHtml({ found }));
+    },
     async "admin-patient-login-new"(v) {
       need(v, ["patient_id", "email", "password"]);
       const made = await call(api.post(`/admin/patients/${enc(v.patient_id)}/logins`, { email: v.email, password: v.password }));
