@@ -7,7 +7,7 @@ Builds one hospital staff portal release: the static files GEPER serves at /staf
 
 It copies the served files of `staff-console/` (index.html, favicon.png, logo.png, logo-mark.png, staff.css and js/; never tests/ or
 package.json), writes `portal-release.json` and packs the archive with every file at its top level. Last it prints the line GEPER's
-pin takes (deployment/staff-portal/PORTAL_RELEASE in kislay-prasad/GEPER):
+pin takes (deployment/staff-portal/PORTAL_RELEASE in Geper-Corporation/GEPER):
 
     release = v0.1.0 sha256:<64 hex characters>
 

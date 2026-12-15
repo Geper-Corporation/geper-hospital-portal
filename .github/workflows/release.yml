@@ -2,7 +2,7 @@ name: Release
 
 # Push a tag vX.Y.Z on main, or publish a release vX.Y.Z on GitHub's Releases page (which makes the tag), to publish that
 # portal release. The release notes print the line for GEPER's pin
-# (deployment/staff-portal/PORTAL_RELEASE in kislay-prasad/GEPER).
+# (deployment/staff-portal/PORTAL_RELEASE in Geper-Corporation/GEPER).
 on:
   push:
     tags: ["v*.*.*"]
@@ -23,12 +23,22 @@ jobs:
           python-version: "3.12"
       - run: node --test staff-console/tests/*.test.mjs
       - run: node scripts/check-api-contract.mjs
+        env:
+          GEPER_READ_TOKEN: ${{ secrets.GEPER_READ_TOKEN }}
       - name: Build
         run: python3 -I scripts/build_release.py "$GITHUB_REF_NAME" --out dist --commit "$GITHUB_SHA"
       - name: Check it with GEPER's own release tool
+        env:
+          GEPER_READ_TOKEN: ${{ secrets.GEPER_READ_TOKEN }}
         run: |
-          curl -fsSL -o staff_portal_release.py https://raw.githubusercontent.com/kislay-prasad/GEPER/master/shared/staff_portal_release.py
-          printf 'repository = kislay-prasad/geper-hospital-portal\n%s\n' "$(cat dist/PIN.txt)" > pin.txt
+          # GEPER is private: with the GEPER_READ_TOKEN secret (read-only, "Contents: read" on GEPER) read it through the API.
+          if [ -n "$GEPER_READ_TOKEN" ]; then
+            curl -fsSL -o staff_portal_release.py -H "Authorization: Bearer $GEPER_READ_TOKEN" -H "Accept: application/vnd.github.raw+json" \
+              "https://api.github.com/repos/Geper-Corporation/GEPER/contents/shared/staff_portal_release.py?ref=master"
+          else
+            curl -fsSL -o staff_portal_release.py https://raw.githubusercontent.com/Geper-Corporation/GEPER/master/shared/staff_portal_release.py
+          fi
+          printf 'repository = Geper-Corporation/geper-hospital-portal\n%s\n' "$(cat dist/PIN.txt)" > pin.txt
           mkdir -p check && python3 -I staff_portal_release.py --pin pin.txt fetch --out check/portal --from-file "dist/geper-hospital-portal-$GITHUB_REF_NAME.tar.gz"
       - name: Publish
         env:

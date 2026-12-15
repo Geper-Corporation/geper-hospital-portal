@@ -30,6 +30,8 @@ jobs:
           node-version: "22"
       # Every API path and method the console calls must be in GEPER master's published API description.
       - run: node scripts/check-api-contract.mjs
+        env:
+          GEPER_READ_TOKEN: ${{ secrets.GEPER_READ_TOKEN }}
 
   release-build:
     name: Release build matches GEPER's check
@@ -42,7 +44,15 @@ jobs:
       - name: Build a trial release
         run: python3 -I scripts/build_release.py v0.0.0-ci --out dist
       - name: Check it with GEPER's own release tool
+        env:
+          GEPER_READ_TOKEN: ${{ secrets.GEPER_READ_TOKEN }}
         run: |
-          curl -fsSL -o staff_portal_release.py https://raw.githubusercontent.com/kislay-prasad/GEPER/master/shared/staff_portal_release.py
-          printf 'repository = kislay-prasad/geper-hospital-portal\n%s\n' "$(cat dist/PIN.txt)" > pin.txt
+          # GEPER is private: with the GEPER_READ_TOKEN secret (read-only, "Contents: read" on GEPER) read it through the API.
+          if [ -n "$GEPER_READ_TOKEN" ]; then
+            curl -fsSL -o staff_portal_release.py -H "Authorization: Bearer $GEPER_READ_TOKEN" -H "Accept: application/vnd.github.raw+json" \
+              "https://api.github.com/repos/Geper-Corporation/GEPER/contents/shared/staff_portal_release.py?ref=master"
+          else
+            curl -fsSL -o staff_portal_release.py https://raw.githubusercontent.com/Geper-Corporation/GEPER/master/shared/staff_portal_release.py
+          fi
+          printf 'repository = Geper-Corporation/geper-hospital-portal\n%s\n' "$(cat dist/PIN.txt)" > pin.txt
           mkdir -p check && python3 -I staff_portal_release.py --pin pin.txt fetch --out check/portal --from-file dist/geper-hospital-portal-v0.0.0-ci.tar.gz
