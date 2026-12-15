@@ -295,10 +295,23 @@ export function finalHtml(me, status, { renderer = null, summary = null, record 
   return parts.join("");
 }
 
+// GEPER's reviewer claim types, in words.
+export const CLAIM_LABELS = Object.freeze({
+  accept: "Accepted the findings",
+  disagree: "Disagreed",
+  variant_added: "Added a variant",
+  variant_not_relevant: "Marked a variant not relevant",
+  sole_signatory: "Signed as sole reviewer",
+});
+
 export function historyHtml(history) {
   if (!history || history.error) return notice(history && history.error ? history.error : "No history.", history && history.error ? "danger" : "info");
   const events = [];
-  for (const c of history.claims || []) events.push({ at: c.recorded_at, what: `${c.action || "Review"}${c.reason ? `: ${c.reason}` : ""}`, who: c.actor_id });
+  for (const c of history.claims || []) {
+    const what = CLAIM_LABELS[c.claim_type] || c.action || "Review";
+    const variant = c.variant_key ? ` (${c.variant_key}${c.classification ? `, ${c.classification}` : ""})` : "";
+    events.push({ at: c.recorded_at, what: `${what}${variant}${c.reason ? `: ${c.reason}` : ""}`, who: c.actor_id });
+  }
   for (const r of history.resolutions || []) events.push({ at: r.recorded_at, what: `Override ${r.outcome || r.action || "acknowledged"}${r.note ? `: ${r.note}` : ""}`, who: r.actor_id });
   for (const r of history.returns || []) events.push({ at: r.returned_at, what: `Returned: ${r.reason || ""}. Required: ${r.required_corrections || ""}`, who: r.returned_by });
   events.sort((a, b) => String(b.at).localeCompare(String(a.at)));

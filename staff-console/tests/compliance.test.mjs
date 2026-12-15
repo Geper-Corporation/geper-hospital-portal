@@ -180,3 +180,14 @@ test("compliance.js has no em or en dashes and no exclamation in copy", () => {
   assert.ok(!src.includes("–"), "en dash");
   for (const html of allScreens()) assert.ok(!/[A-Za-z]!/.test(html.replace(/<[^>]*>/g, "")), "exclamation mark in copy");
 });
+
+test("the request inbox opens on every kind, so access requests are not hidden behind the filter", () => {
+  const merged = c.mergeInboxes(["order_cancellation", "access"], [
+    { counts: { open: 0 }, items: [] },
+    { counts: { open: 3, awaiting_acknowledgement: 3 }, items: [{ request_id: "r1", patient_id: "p1", status: "submitted", due_by: "2027-01-02" }, { request_id: "r2", patient_id: "p2", status: "submitted", due_by: "2027-01-01" }] },
+  ]);
+  assert.equal(merged.counts.open, 3);
+  assert.deepEqual(merged.items.map((i) => [i.kind, i.request_id]), [["access", "r2"], ["access", "r1"]]);
+  const html = c.inboxHtml(merged, "all");
+  assert.ok(html.includes("Access to data") && html.includes('value="all" selected'));
+});
