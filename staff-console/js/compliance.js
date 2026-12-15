@@ -311,12 +311,27 @@ export function periodsHtml(me, periods) {
   return tbl + edit;
 }
 
+// One inbox per kind, merged: counts added up, every item tagged with its kind, soonest due first.
+export function mergeInboxes(kinds, inboxes) {
+  const counts = { open: 0, awaiting_acknowledgement: 0, overdue: 0, due_soon: 0 };
+  const items = [];
+  (inboxes || []).forEach((d, i) => {
+    if (!d) return;
+    for (const key of Object.keys(counts)) counts[key] += Number((d.counts || {})[key] || 0);
+    for (const item of d.items || []) items.push({ kind: kinds[i], ...item });
+  });
+  items.sort((a, b) => String(a.due_by || "").localeCompare(String(b.due_by || "")));
+  return { counts, items };
+}
+
 export function inboxHtml(data, kind, { error = "" } = {}) {
   const d = data || {};
   const c = d.counts || {};
-  const pick = `<form data-form="audit-inbox-filter" class="inline-form" novalidate>${field("kind", "Kind", { options: DPR_KINDS.map((k) => [k, DPR_KIND_LABELS[k]]), value: kind })}<div class="form-actions"><button class="btn" type="submit">Show</button></div></form>`;
+  const all = kind === "all";
+  const pick = `<form data-form="audit-inbox-filter" class="inline-form" novalidate>${field("kind", "Kind", { options: [["all", "All kinds"], ...DPR_KINDS.map((k) => [k, DPR_KIND_LABELS[k]])], value: kind })}<div class="form-actions"><button class="btn" type="submit">Show</button></div></form>`;
   const counts = dl([["Open", esc(c.open ?? 0)], ["Not yet acknowledged", esc(c.awaiting_acknowledgement ?? 0)], ["Overdue", esc(c.overdue ?? 0)], ["Due soon", esc(c.due_soon ?? 0)]]);
   const tbl = table([
+    ...(all ? [{ label: "Kind", render: (r) => esc(DPR_KIND_LABELS[r.kind] || words(r.kind)) }] : []),
     { label: "Patient", render: (r) => idLink("patients", r.patient_id) },
     { label: "Order", render: (r) => (r.order_id ? idLink("orders", r.order_id) : "None") },
     { label: "Status", render: (r) => esc(words(r.status)) },
@@ -324,7 +339,7 @@ export function inboxHtml(data, kind, { error = "" } = {}) {
     { label: "Needs", render: (r) => (r.needs || []).map((n) => badge(words(n), n === "overdue" ? "danger" : "warn")).join(" ") },
   ], d.items || [], { emptyText: "Nothing is waiting." });
   return page("Request inbox", notice(error, "danger") + pick + counts + tbl + `<p>${link("#/audit/requests", "Back to all requests")}</p>`,
-    { lede: "Open requests of one kind. This sends nothing; act on each request through its own steps." });
+    { lede: all ? "Open requests of every kind. This sends nothing; act on each request through its own steps." : "Open requests of one kind. This sends nothing; act on each request through its own steps." });
 }
 
 // ---------- Breach incidents ----------
@@ -671,9 +686,15 @@ export function register(ctx) {
         return mount(holdsHtml(me, Array.isArray(holds) ? holds : [], query, { error: errOf(holds) }));
       }
       if (area === "requests" && parts[2] === "inbox") {
-        const kind = query.kind || "order_cancellation";
-        const data = await soft(api.get("/review/data-principal-requests/inbox" + qs({ kind })));
-        return mount(inboxHtml(ok(data), kind, { error: errOf(data) }));
+        const kind = DPR_KINDS.includes(query.kind) ? query.kind : "all";
+        if (kind !== "all") {
+          const data = await soft(api.get("/review/data-principal-requests/inbox" + qs({ kind })));
+          return mount(inboxHtml(ok(data), kind, { error: errOf(data) }));
+        }
+        // No kind picked: every kind at once, so nothing waiting is hidden behind the filter.
+        const all = await Promise.all(DPR_KINDS.map((k) => soft(api.get("/review/data-principal-requests/inbox" + qs({ kind: k })))));
+        const failed = all.map(errOf).find(Boolean) || "";
+        return mount(inboxHtml(mergeInboxes(DPR_KINDS, all.map(ok)), "all", { error: failed }));
       }
       if (area === "requests") {
         const [rows, periods] = await Promise.all([
