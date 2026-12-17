@@ -124,7 +124,9 @@ export function patientsHtml(me, pageData, query) {
     pageData.items,
     { emptyText: query.q || query.mrn ? "No patient matches that search." : "No patients registered yet." },
   );
-  const more = pager(pageData, (o) => `#/patients?${new URLSearchParams({ ...query, offset: String(o) })}`);
+  // Only the offset goes in the fragment. The search terms live in the console's own state (app.js, state.patientSearch),
+  // so paging must not put a name or an MRN back into the address bar.
+  const more = pager(pageData, (o) => `#/patients?${new URLSearchParams({ offset: String(o) })}`);
   return page("Patients", search + list + more, { actions: canRegister ? `<a class="btn btn-primary" href="#/patients/new">Register a patient</a>` : "" });
 }
 

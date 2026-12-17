@@ -19,7 +19,12 @@ import * as activate from "./activate.js";
 import * as alerts from "./alerts.js";
 import { verifyBinding, overridesByVariant } from "./report.js";
 
-const state = { me: null, identity: null, flash: null, pending: null, returnTo: null, doc: null, activation: null, unreadAlerts: 0 };
+// patientSearch is held HERE and never in the address bar: a name or an MRN typed into the patient search used to be
+// reflected into the fragment (#/patients?q=...&mrn=...), which left it in the address bar and in this browser's history
+// on a workstation several clinicians share. The console's own rule is that patient names and MRNs do not belong in such
+// places (docs/STAFF_CONSOLE.md). Only the page offset stays in the fragment, so paging still works and a reload still
+// lands on the patient list -- it just comes back empty instead of re-running someone's search from the URL.
+const state = { me: null, identity: null, flash: null, pending: null, returnTo: null, doc: null, activation: null, unreadAlerts: 0, patientSearch: { q: "", mrn: "" } };
 const api = createClient({ onUnauthorised: () => toSignIn() });
 
 const $main = () => document.getElementById("main");
@@ -48,7 +53,10 @@ function go(hash) {
 }
 
 function toSignIn() {
+  // the 401 / expiry path. It must forget the search terms too: on a shared workstation the usual ending is a timeout,
+  // not the Sign out button, and the next clinician must not find the last one's patient name or MRN in the form.
   state.me = null;
+  state.patientSearch = { q: "", mrn: "" };
   const r = location.hash;
   if (r && !r.startsWith("#/signin") && !r.startsWith("#/enrol") && !r.startsWith("#/activate")) state.returnTo = r;
   renderNav();
@@ -153,9 +161,11 @@ const screens = {
       ]);
       return mount(clinic.patientHtml(state.me, { patient, consents, orders: orders && !orders.error ? orders : null }, { editing: query.edit || "" }));
     }
-    const params = { q: query.q, mrn: query.mrn, limit: 50, offset: query.offset };
-    const data = query.q && query.q.length < 2 ? { items: [], total: 0 } : await api.get("/clinic/patients" + qs(params));
-    mount(clinic.patientsHtml(state.me, data, query));
+    const { q, mrn } = state.patientSearch;
+    const params = { q, mrn, limit: 50, offset: query.offset };
+    const data = q && q.length < 2 ? { items: [], total: 0 } : await api.get("/clinic/patients" + qs(params));
+    // the view still shows what was typed; it reads it from state, not from the fragment
+    mount(clinic.patientsHtml(state.me, data, { ...query, q, mrn }));
   },
 
   async orders(parts, query) {
@@ -407,7 +417,11 @@ const handlers = {
     go("#/account");
   },
 
-  "patient-search"(v) { go("#/patients" + qs({ q: v.q, mrn: v.mrn })); },
+  "patient-search"(v) {
+    // kept in memory, never in the fragment: see state.patientSearch
+    state.patientSearch = { q: (v.q || "").trim(), mrn: (v.mrn || "").trim() };
+    go("#/patients"); // a fresh search starts at the first page, so no offset
+  },
   async "patient-new"(v) {
     need(v, ["name", "dob", "sex"]);
     try {
@@ -563,7 +577,7 @@ const handlers = {
 const actions = {
   async "sign-out"() {
     try { await api.post("/auth/logout"); } catch { /* the session may already be gone */ }
-    state.me = null; state.identity = null; state.doc = null;
+    state.me = null; state.identity = null; state.doc = null; state.patientSearch = { q: "", mrn: "" };
     renderNav();
     go("#/signin");
   },

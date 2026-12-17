@@ -15,13 +15,23 @@ Serve it at `/staff/`. That path does not clash with any API route (`/admin/staf
 Add this inside the existing `server` block from `DEPLOYMENT_SECURITY_HEADERS.md`, above `location /`. An `add_header` inside a
 `location` replaces the server-level headers, so they are repeated here.
 
+The `log_format` goes at the top of the file, beside the other `http`-level directives, and the patient portal uses the same one. It
+logs `$uri` where nginx's default `combined` format logs `$request`, which means **the query string is not written to the log**. The
+console itself keeps patient names and MRNs out of the address bar, but a patient search still reaches the API as
+`GET /clinic/patients?q=...&mrn=...`, and with the default format every one of those searches would be a patient name sitting in a
+plain-text log file. Keep this format on any host that proxies the clinical API. Logging on the API's own host is configured there,
+not here.
+
 ```nginx
+log_format geper_min '$remote_addr [$time_iso8601] "$request_method $uri" $status $body_bytes_sent "$http_user_agent"';
+
 location = /staff { return 301 /staff/; }
 location /staff/ {
     alias /srv/geper/frontend/staff-console/;
     index index.html;
     # A reset link may point at /staff/reset-password; every unknown path gets the console, which routes on the fragment.
     try_files $uri $uri/ /staff/index.html;
+    access_log /var/log/nginx/access.log geper_min;
     add_header Cache-Control            "no-store"                                 always;
     add_header X-Content-Type-Options   "nosniff"                                  always;
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains"     always;
