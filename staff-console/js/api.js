@@ -52,6 +52,12 @@ const CODE_MESSAGES = Object.freeze({
   computer_already_registered: "This computer is already registered.",
   invalid_computer_name: "Give the computer a name of 1 to 200 characters.",
   step_up_required: "Enter a fresh code from your authenticator app to confirm this change.",
+  // Migration 0061: a patient portal login may be reached by a mobile number. The server sends these as the bare
+  // code in `detail`, so without a sentence here a receptionist would read "Request failed (400)".
+  phone_code_required: "Send a code to the patient's mobile number first, then type the code they read out.",
+  wrong_code: "That code does not match the one sent to the patient's number. Check it, or send a new one.",
+  code_expired: "That code has expired. Send a new one to the patient's number.",
+  no_way_to_send_code: "Codes by text are not available yet, so this number can't be verified. Use the patient's e-mail address instead, or ask GEPER Labs support when texting will be switched on.",
   forbidden_origin: "This page is not on the same address as the API, so the request was refused.",
   review_changed: "The report changed while you were reading it. Reload it before you approve.",
   panel_not_recorded: "The ordered gene panel is not recorded for this report, so it can't be approved.",
