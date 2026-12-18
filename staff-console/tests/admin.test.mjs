@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as admin from "../js/admin.js";
-import { ApiError } from "../js/api.js";
+import { ApiError, friendlyMessage } from "../js/api.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(join(here, "..", "js", "admin.js"), "utf8");
@@ -234,4 +234,81 @@ test("a support ticket reads as a conversation", () => {
   assert.match(t, /<span class="chat-avatar" aria-hidden="true">DM<\/span>/);
   const closed = admin.supportTicketHtml(ticket({ can_reply: false }), contact);
   assert.match(closed, /can't take a reply/);
+});
+
+// ---------- Patient portal logins by mobile number (migration 0061) ----------
+// Most patients in India have a phone and no e-mail address, and ABDM verifies a patient by mobile OTP, never by
+// e-mail. The backend accepts a login with a number and no address; these tests are the console catching up.
+
+const plCtx = () => {
+  const calls = [];
+  const api = {
+    get: async () => ({}),
+    post: async (p, b) => { calls.push(["POST", p, b]); return p.endsWith("/phone-code") ? { hint: "+91•••••••210" } : { patient_login_id: "pl-1" }; },
+    patch: async (p, b) => { calls.push(["PATCH", p, b]); return null; },
+    request: async (m, p, o) => { calls.push([m, p, o && o.body]); return null; },
+  };
+  let mounted = "";
+  const flashed = [];
+  const ctx = {
+    api, state: {}, mount: (h) => { mounted = h; }, flash: (m) => flashed.push(m), go: () => {}, render: () => {},
+    soft: (p) => p, need: (v, keys) => { for (const k of keys) if (!v[k]) throw new Error(`need ${k}`); },
+    msg: (e) => e.message, ApiError,
+  };
+  return { calls, flashed, ctx, html: () => mounted, r: admin.register(ctx) };
+};
+
+test("a patient with only a mobile number can be given a portal login", () => {
+  const html = admin.patientLoginsHtml();
+  assert.match(html, /name="phone"/, "the set-up form takes a mobile number");
+  // The e-mail address must stop being compulsory: the database now requires AT LEAST ONE contact, not an address.
+  assert.doesNotMatch(html, /name="email" type="email" value=""\s+required/, "e-mail is no longer forced");
+  assert.match(html, /inputmode="tel"/, "a number field asks for the phone keypad");
+  assert.match(html, /at least one/i, "the form says one contact or the other is needed");
+});
+
+test("staff can send a verification code to the patient's number before enrolling", async () => {
+  const h = plCtx();
+  await h.r.handlers["admin-patient-login-phone-code"]({ patient_id: "p-1", phone: "+91 98765 43210" });
+  assert.deepEqual(h.calls.at(-1), ["POST", "/admin/patients/p-1/logins/phone-code", { phone: "+91 98765 43210" }]);
+  // Only the masked hint comes back from the server, and only the masked hint is shown.
+  assert.match(h.html(), /\+91•+210/, "the masked number is shown so staff can see where the code went");
+});
+
+test("enrolling sends the number with its code, or the address, and never neither", async () => {
+  const h = plCtx();
+  await h.r.handlers["admin-patient-login-new"]({ patient_id: "p-1", phone: "+919876543210", phone_code: "123 456", password: "Temp-1" });
+  assert.deepEqual(h.calls.at(-1), ["POST", "/admin/patients/p-1/logins", { phone: "+919876543210", phone_code: "123456", password: "Temp-1" }]);
+  await h.r.handlers["admin-patient-login-new"]({ patient_id: "p-1", email: "a@x.test", password: "Temp-1" });
+  assert.deepEqual(h.calls.at(-1), ["POST", "/admin/patients/p-1/logins", { email: "a@x.test", password: "Temp-1" }]);
+  // A login with no contact at all is refused by the database; refuse it here, in words, rather than send it.
+  await assert.rejects(h.r.handlers["admin-patient-login-new"]({ patient_id: "p-1", password: "Temp-1" }), /e-mail address or a mobile number/);
+  // A number without its code is a 400 at the server; say so before spending the round trip.
+  await assert.rejects(h.r.handlers["admin-patient-login-new"]({ patient_id: "p-1", phone: "+919876543210", password: "Temp-1" }), /code/i);
+});
+
+test("a login whose contact details are wrong can be corrected", async () => {
+  const html = admin.patientLoginsHtml();
+  assert.match(html, /admin-patient-login-contact/, "there is a form for correcting a wrong contact");
+  const h = plCtx();
+  await h.r.handlers["admin-patient-login-contact"]({ login_id: "pl-1", email: "right@x.test" });
+  assert.deepEqual(h.calls.at(-1), ["PATCH", "/admin/patient-logins/pl-1/contact", { email: "right@x.test" }]);
+  await h.r.handlers["admin-patient-login-contact"]({ login_id: "pl-1", phone: "+919876543210", phone_code: "123456" });
+  assert.deepEqual(h.calls.at(-1), ["PATCH", "/admin/patient-logins/pl-1/contact", { phone: "+919876543210", phone_code: "123456" }]);
+  await assert.rejects(h.r.handlers["admin-patient-login-contact"]({ login_id: "pl-1" }), /nothing to change/i);
+});
+
+test("the server's refusals about numbers and codes read as sentences", () => {
+  for (const code of ["phone_code_required", "wrong_code", "code_expired", "no_way_to_send_code"]) {
+    const m = friendlyMessage(400, code);
+    assert.ok(m && !/Request failed/.test(m), `${code} has its own message, got: ${m}`);
+    assert.ok(!/_/.test(m), `${code}'s message is a sentence, not the code: ${m}`);
+  }
+});
+
+test("correcting to a new number can send that number a code too", async () => {
+  const h = plCtx();
+  await h.r.handlers["admin-patient-login-contact-phone-code"]({ login_id: "pl-1", phone: "+919876543210" });
+  assert.deepEqual(h.calls.at(-1), ["POST", "/admin/patient-logins/pl-1/contact/phone-code", { phone: "+919876543210" }]);
+  assert.match(h.html(), /\+91•+210/);
 });

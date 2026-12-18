@@ -394,16 +394,44 @@ export function lookupResultHtml(found) {
   return notice(`Patient found. Their patient id is filled in below.`, "ok");
 }
 
-export function patientLoginsHtml({ created = null, found = null } = {}) {
+export function patientLoginsHtml({ created = null, found = null, codeSent = null } = {}) {
   const made = created ? notice(`Portal login made. Its login id is ${created}. Keep it to manage the login later.`, "ok") : "";
+  // 0061: only the masked hint ever comes back from the server (+91•••••••210), and only the masked hint is shown.
+  const sent = codeSent ? notice(`Code sent to ${codeSent}. Ask the patient to read it out, then type it in below. It works for 10 minutes.`, "ok") : "";
   const lookup = section("Find the patient", form("admin-patient-lookup",
     field("mrn", "Hospital number", { required: true, autocomplete: "off", hint: "The patient's record number exactly as your hospital records it. Only the patient id comes back." }),
     { submit: "Find patient" }) + lookupResultHtml(found));
-  const create = section("Set up a portal login", form("admin-patient-login-new",
-    field("patient_id", "Patient id", { required: true, value: found && !found.patient_login_id ? found.patient_id : "", hint: "Find it above with the hospital number." }) +
-    field("email", "Patient's email", { type: "email", required: true, autocomplete: "off" }) +
-    field("password", "Temporary password", { type: "password", required: true, autocomplete: "new-password", hint: "Give it to the patient in person. They change it when they first sign in." }),
-    { submit: "Set up portal login" }));
+  const patientId = found && !found.patient_login_id ? found.patient_id : "";
+  // A patient with a phone and no e-mail address is the common case in India, so the number is verified the way ABDM
+  // verifies one: a code to the phone, read out at the desk. Nothing is stored until the enrolment itself, so a code
+  // sent and then abandoned leaves no row and no unverified number.
+  const code = section("Send a code to the patient's mobile number", form("admin-patient-login-phone-code",
+    field("patient_id", "Patient id", { required: true, value: patientId, hint: "Find it above with the hospital number." }) +
+    field("phone", "Mobile number", { type: "tel", required: true, inputmode: "tel", autocomplete: "off", hint: "With or without +91. The patient reads the code back to you." }),
+    { submit: "Send code" }) + sent);
+  const create = section("Set up a portal login",
+    notice("Give an e-mail address, a mobile number, or both -- at least one, so the patient has somewhere to receive a sign-in code. For a number, send a code above first and type it in here.", "info") +
+    form("admin-patient-login-new",
+      field("patient_id", "Patient id", { required: true, value: patientId, hint: "Find it above with the hospital number." }) +
+      field("email", "Patient's email", { type: "email", autocomplete: "off" }) +
+      field("phone", "Patient's mobile number", { type: "tel", inputmode: "tel", autocomplete: "off" }) +
+      field("phone_code", "Code the patient read out", { autocomplete: "off", inputmode: "numeric", hint: "Only when you are giving a mobile number." }) +
+      field("password", "Temporary password", { type: "password", required: true, autocomplete: "new-password", hint: "Give it to the patient in person. They change it when they first sign in." }),
+      { submit: "Set up portal login" }));
+  // Staff mistype a patient's address or number at the desk, and the patient is then locked out of their own reports.
+  // Correcting it is the fix, and it belongs next to the login itself rather than in a support request.
+  const contact = section("Correct a wrong contact",
+    notice("Use this when an address or number was typed wrongly at the desk. The login must keep at least one contact.", "info") +
+    form("admin-patient-login-contact-phone-code",
+      rowField("pl-id-4", "login_id", "Portal login id", { required: true }) +
+      rowField("pl-new-phone", "phone", "New mobile number", { type: "tel", required: true, inputmode: "tel", autocomplete: "off" }),
+      { submit: "Send code to the new number" }) +
+    form("admin-patient-login-contact",
+      rowField("pl-id-5", "login_id", "Portal login id", { required: true }) +
+      rowField("pl-c-email", "email", "Corrected email", { type: "email", autocomplete: "off" }) +
+      rowField("pl-c-phone", "phone", "Corrected mobile number", { type: "tel", inputmode: "tel", autocomplete: "off" }) +
+      rowField("pl-c-code", "phone_code", "Code the patient read out", { autocomplete: "off", inputmode: "numeric" }),
+      { submit: "Correct contact" }));
   const manage = section("Manage an existing login",
     form("admin-patient-login-disabled",
       rowField("pl-id-1", "login_id", "Portal login id", { required: true }) +
@@ -414,8 +442,9 @@ export function patientLoginsHtml({ created = null, found = null } = {}) {
       rowField("pl-id-3", "login_id", "Portal login id", { required: true }) +
       rowField("pl-pw", "password", "New temporary password", { type: "password", required: true, autocomplete: "new-password" }),
       { submit: "Set password" }));
-  return page("Patient portal logins", made + lookup + create + manage + backLink("#/admin", "Back to administration"));
+  return page("Patient portal logins", made + lookup + code + create + contact + manage + backLink("#/admin", "Back to administration"));
 }
+
 
 // ---------- Tests catalogue ----------
 
@@ -944,10 +973,46 @@ export function register(ctx) {
       }
       mount(patientLoginsHtml({ found }));
     },
+    // 0061. Two calls, in this order: send a code to the number, then quote it back with the enrolment. Nothing is
+    // stored by the first call, so a code sent and then abandoned leaves no row and no unverified number.
+    async "admin-patient-login-phone-code"(v) {
+      need(v, ["patient_id", "phone"]);
+      const sent = await call(api.post(`/admin/patients/${enc(v.patient_id)}/logins/phone-code`, { phone: v.phone }));
+      mount(patientLoginsHtml({ found: { patient_id: v.patient_id }, codeSent: sent && sent.hint }));
+    },
     async "admin-patient-login-new"(v) {
-      need(v, ["patient_id", "email", "password"]);
-      const made = await call(api.post(`/admin/patients/${enc(v.patient_id)}/logins`, { email: v.email, password: v.password }));
+      need(v, ["patient_id", "password"]);
+      const email = (v.email || "").trim();
+      const phone = (v.phone || "").trim();
+      // The database requires AT LEAST ONE contact, and a number must arrive with its code. Both refusals are the
+      // server's too; saying them here saves a round trip and tells the receptionist what to do next, not what failed.
+      if (!email && !phone) bad("Give the patient an e-mail address or a mobile number -- at least one.");
+      const code = cleanCode(v.phone_code || "");
+      if (phone && !code) bad("Send a code to that mobile number first, then type the code the patient reads out.");
+      const body = { password: v.password };
+      if (email) body.email = email;
+      if (phone) { body.phone = phone; body.phone_code = code; }
+      const made = await call(api.post(`/admin/patients/${enc(v.patient_id)}/logins`, body));
       mount(patientLoginsHtml({ created: made && made.patient_login_id }));
+    },
+    // Correcting a login whose contact was mistyped at the desk. A new number is verified the same way as at enrolment.
+    async "admin-patient-login-contact-phone-code"(v) {
+      need(v, ["login_id", "phone"]);
+      const sent = await call(api.post(`/admin/patient-logins/${enc(v.login_id)}/contact/phone-code`, { phone: v.phone }));
+      mount(patientLoginsHtml({ codeSent: sent && sent.hint }));
+    },
+    async "admin-patient-login-contact"(v) {
+      need(v, ["login_id"]);
+      const email = (v.email || "").trim();
+      const phone = (v.phone || "").trim();
+      if (!email && !phone) bad("Nothing to change. Type the corrected e-mail address or mobile number.");
+      const code = cleanCode(v.phone_code || "");
+      if (phone && !code) bad("Send a code to the new mobile number first, then type the code the patient reads out.");
+      const body = {};
+      if (email) body.email = email;
+      if (phone) { body.phone = phone; body.phone_code = code; }
+      await call(api.patch(`/admin/patient-logins/${enc(v.login_id)}/contact`, body));
+      flash("Contact corrected. Tell the patient which address or number their codes now go to."); render();
     },
     async "admin-patient-login-disabled"(v) {
       need(v, ["login_id"]);
